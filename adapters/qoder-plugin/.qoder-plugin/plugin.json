@@ -1,0 +1,20 @@
+{
+  "name": "recent-deliverables",
+  "version": "1.7.0",
+  "description": "Browse, preview, rename, organize, and safely trash recently produced deliverable files from Qoder.",
+  "displayName": "Recent Deliverables · 最近成品",
+  "author": {
+    "name": "Jiasheng Fu"
+  },
+  "repository": "https://github.com/FelixJiashengFu/dsh-recent-deliverables",
+  "license": "MIT",
+  "keywords": [
+    "deliverables",
+    "artifacts",
+    "files",
+    "organizer",
+    "mcp"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json"
+}

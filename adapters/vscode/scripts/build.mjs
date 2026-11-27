@@ -1,0 +1,48 @@
+import { execFileSync } from 'node:child_process'
+import { cp, mkdir, rm } from 'node:fs/promises'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const EXT_DIR = resolve(HERE, '..')
+const DIST_DIR = join(EXT_DIR, 'dist')
+const MEDIA_DIR = join(EXT_DIR, 'media')
+
+await rm(DIST_DIR, { recursive: true, force: true })
+await mkdir(DIST_DIR, { recursive: true })
+await mkdir(MEDIA_DIR, { recursive: true })
+
+await cp(resolve(EXT_DIR, '..', '..', 'icon.svg'), join(MEDIA_DIR, 'icon.svg'))
+await cp(resolve(EXT_DIR, '..', 'claude', 'icon.png'), join(MEDIA_DIR, 'icon.png'))
+await cp(resolve(EXT_DIR, '..', '..', 'LICENSE'), join(EXT_DIR, 'LICENSE'))
+
+await build({
+  entryPoints: [join(EXT_DIR, 'src', 'extension.js')],
+  bundle: true,
+  outfile: join(DIST_DIR, 'extension.cjs'),
+  platform: 'node',
+  format: 'cjs',
+  target: ['node18'],
+  external: ['vscode', 'trash'],
+})
+
+await build({
+  entryPoints: [join(EXT_DIR, 'src', 'webview-entry.js')],
+  bundle: true,
+  minify: true,
+  outfile: join(DIST_DIR, 'webview.js'),
+  platform: 'browser',
+  format: 'iife',
+  target: ['es2020'],
+  define: { 'process.env.NODE_ENV': '"production"' },
+})
+
+const vsixOut = join(DIST_DIR, 'recent-deliverables-1.7.0.vsix')
+execFileSync('npx.cmd', ['@vscode/vsce', 'package', '--no-dependencies', '--out', vsixOut], {
+  cwd: EXT_DIR,
+  stdio: 'inherit',
+  shell: true,
+})
+
+console.log(`Built VSIX at ${vsixOut}`)

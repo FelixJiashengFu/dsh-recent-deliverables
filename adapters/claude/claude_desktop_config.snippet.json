@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "recent-deliverables": {
+      "command": "node",
+      "args": [
+        "<PATH_TO_REPO>/adapters/mcp-app/dist/server.mjs",
+        "--host=claude",
+        "--watch-dirs=C:\\Users\\you\\Projects"
+      ]
+    }
+  }
+}

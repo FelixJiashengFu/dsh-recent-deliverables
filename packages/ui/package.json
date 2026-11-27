@@ -1,0 +1,14 @@
+{
+  "name": "@recent-deliverables/ui",
+  "version": "1.7.0",
+  "description": "Shared React UI panel, capsule organizer editor, preview modal, and transport adapters for Recent Deliverables.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.js",
+    "./transport": "./src/transport.js",
+    "./panel": "./src/panel.js",
+    "./styles": "./src/styles.js",
+    "./helpers": "./src/helpers.js",
+    "./i18n": "./src/i18n.js"
+  }
+}

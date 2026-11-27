@@ -1,0 +1,14 @@
+{
+  "name": "recent-deliverables",
+  "description": "Recent Deliverables MCP App and workspace file tracker for Claude Code and Cowork.",
+  "owner": {
+    "name": "Jiasheng Fu"
+  },
+  "plugins": [
+    {
+      "name": "recent-deliverables",
+      "source": "./",
+      "description": "Browse, preview, rename, organize, and safely trash recently produced deliverable files."
+    }
+  ]
+}

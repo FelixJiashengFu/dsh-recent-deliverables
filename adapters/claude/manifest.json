@@ -1,0 +1,39 @@
+{
+  "manifest_version": "0.3",
+  "name": "recent-deliverables",
+  "display_name": "Recent Deliverables · 最近成品",
+  "version": "1.7.0",
+  "description": "Browse, preview, rename, organize, and safely trash recently generated deliverables in Claude Desktop & Cowork.",
+  "long_description": "Adapts dsh-recent-deliverables as a standard MCP App (SEP-1865) bundle for Claude Desktop and Cowork. Supports automatic categories, custom capsule rules, inline preview, inline rename, recoverable OS recycle bin, and folder management.",
+  "author": {
+    "name": "Jiasheng Fu",
+    "url": "https://github.com/FelixJiashengFu"
+  },
+  "homepage": "https://github.com/FelixJiashengFu/dsh-recent-deliverables",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/FelixJiashengFu/dsh-recent-deliverables"
+  },
+  "license": "MIT",
+  "icon": "icon.png",
+  "server": {
+    "type": "node",
+    "entry_point": "server/server.mjs",
+    "mcp_config": {
+      "command": "node",
+      "args": [
+        "${__dirname}/server/server.mjs",
+        "--host=claude",
+        "--watch-dirs=${user_config.watch_dirs}"
+      ]
+    }
+  },
+  "user_config": {
+    "watch_dirs": {
+      "type": "string",
+      "title": "Watched folders (optional)",
+      "description": "Comma-separated absolute folder paths to scan for deliverables (you can also edit folders inside the panel).",
+      "required": false
+    }
+  }
+}

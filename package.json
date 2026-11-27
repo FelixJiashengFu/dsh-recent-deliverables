@@ -9,21 +9,22 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-  "files": [
-    "index.js",
-    "logic.js",
-    "file-operations.js",
-    "weather.js",
-    "organizer.js",
-    "client.js",
-    "cordis.patch.yml",
-    "locale/*.json",
-    "icon.svg",
-    "README.md",
-    "INSTALL.md",
-    "LICENSE",
-    "CHANGELOG.md"
-  ],
+    "files": [
+        "index.js",
+        "logic.js",
+        "file-operations.js",
+        "weather.js",
+        "organizer.js",
+        "packages/core/src/*.js",
+        "client.js",
+        "cordis.patch.yml",
+        "locale/*.json",
+        "icon.svg",
+        "README.md",
+        "INSTALL.md",
+        "LICENSE",
+        "CHANGELOG.md"
+    ],
   "icon": "./icon.svg",
   "dsh": {
     "bundle": {
@@ -53,7 +54,9 @@
     "url": "https://github.com/FelixJiashengFu/dsh-recent-deliverables/issues"
   },
   "scripts": {
-    "test": "node --test",
+    "test": "node --test test/*.test.mjs packages/core/test/*.test.mjs adapters/desktop/test/*.test.mjs",
+    "test:all": "node scripts/test-all.mjs",
+    "build:all": "node scripts/build-all.mjs",
     "prepublishOnly": "npm test"
   },
   "engines": {

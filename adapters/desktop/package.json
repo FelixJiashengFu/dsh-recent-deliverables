@@ -1,0 +1,14 @@
+{
+  "name": "@recent-deliverables/desktop",
+  "version": "1.7.0",
+  "description": "Standalone localhost companion server and borderless desktop window for Recent Deliverables (compatible with QoderWork, Claude Code CLI, and any agent).",
+  "type": "module",
+  "bin": {
+    "recent-deliverables-desktop": "./src/launch.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}

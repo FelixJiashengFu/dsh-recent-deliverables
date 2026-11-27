@@ -1,0 +1,18 @@
+{
+  "name": "recent-deliverables",
+  "displayName": "Recent Deliverables · 最近成品",
+  "description": "Browse, preview, rename, organize, and safely trash recently produced deliverable files across workspaces in a dedicated sidebar or side-pane panel.",
+  "version": "1.7.0",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "Jiasheng Fu",
+    "url": "https://github.com/FelixJiashengFu"
+  },
+  "homepage": "https://github.com/FelixJiashengFu/dsh-recent-deliverables",
+  "repository": "https://github.com/FelixJiashengFu/dsh-recent-deliverables",
+  "suggestedPrompts": [
+    "打开最近成品面板，查看最近生成的文件",
+    "列出我最近生成的 PDF、文档和网页成品",
+    "整理并按类型筛选当前工作区的最近成品"
+  ]
+}

@@ -1,3 +1,8 @@
 node_modules/
+**/node_modules/
+adapters/*/dist/
+adapters/claude/claude-plugin/dist/
+adapters/vscode/LICENSE
 *.tgz
+*.bak-rd
 .DS_Store

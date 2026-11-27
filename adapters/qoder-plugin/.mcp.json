@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "recent_deliverables": {
+      "command": "${QODER_NODE_RUNTIME}",
+      "args": [
+        "${QODER_PLUGIN_ROOT}/dist/server.mjs",
+        "--host=qoder"
+      ],
+      "cwd": "${QODER_PLUGIN_ROOT}",
+      "timeout": 45000,
+      "env_vars": [
+        "LOCALAPPDATA",
+        "APPDATA",
+        "USERPROFILE"
+      ]
+    }
+  }
+}

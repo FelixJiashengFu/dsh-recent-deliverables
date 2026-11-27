@@ -1,0 +1,78 @@
+{
+  "name": "recent-deliverables",
+  "displayName": "Recent Deliverables · 最近成品",
+  "description": "Browse, preview, rename, organize, and safely trash recently generated files inside Qoder IDE, VS Code, Cursor, and Windsurf.",
+  "version": "1.7.0",
+  "publisher": "felixjiashengfu",
+  "license": "MIT",
+  "icon": "media/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/FelixJiashengFu/dsh-recent-deliverables.git"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.cjs",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "recent-deliverables",
+          "title": "最近成品",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "recent-deliverables": [
+        {
+          "type": "webview",
+          "id": "recentDeliverables.sidebar",
+          "name": "最近成品"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "recentDeliverables.openPanel",
+        "title": "Recent Deliverables: Open Panel (最近成品)"
+      },
+      {
+        "command": "recentDeliverables.focusSidebar",
+        "title": "Recent Deliverables: Focus Sidebar"
+      },
+      {
+        "command": "recentDeliverables.refresh",
+        "title": "Recent Deliverables: Refresh List"
+      }
+    ],
+    "configuration": {
+      "title": "Recent Deliverables",
+      "properties": {
+        "recentDeliverables.extraRoots": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "Additional absolute folder paths to watch for deliverables."
+        },
+        "recentDeliverables.showStatusBar": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the Recent Deliverables count pill in the status bar."
+        }
+      }
+    }
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}

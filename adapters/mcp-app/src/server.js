@@ -1,0 +1,378 @@
+import { existsSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { homedir } from 'node:os'
+import { fileURLToPath } from 'node:url'
+import { z } from 'zod'
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import { RESOURCE_MIME_TYPE, registerAppResource, registerAppTool } from '@modelcontextprotocol/ext-apps/server'
+import { createDeliverablesService } from '../../../packages/core/src/service.js'
+import { basenameOf } from '../../../packages/core/src/logic.js'
+
+const APP_URI = 'ui://recent-deliverables/app.html'
+const HERE = dirname(fileURLToPath(import.meta.url))
+
+function parseArgs(argv) {
+  let explicitDataDir = process.env.PLUGIN_DATA || process.env.RECENT_DELIVERABLES_DATA_DIR || ''
+  const result = {
+    dataDir: '',
+    host: 'generic',
+    watchDirs: [],
+    autoRoots: true,
+  }
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]
+    if (arg.startsWith('--data-dir=')) explicitDataDir = arg.slice('--data-dir='.length)
+    else if (arg === '--data-dir' && argv[i + 1]) explicitDataDir = argv[++i]
+    else if (arg.startsWith('--host=')) result.host = arg.slice('--host='.length)
+    else if (arg === '--host' && argv[i + 1]) result.host = argv[++i]
+    else if (arg.startsWith('--watch-dirs=')) result.watchDirs.push(arg.slice('--watch-dirs='.length))
+    else if (arg === '--watch-dirs' && argv[i + 1]) result.watchDirs.push(argv[++i])
+    else if (arg === '--no-auto-roots') result.autoRoots = false
+  }
+  if (explicitDataDir) {
+    result.dataDir = explicitDataDir
+  } else if (result.host === 'qoder') {
+    result.dataDir = join(homedir(), '.qoder', 'plugins', 'data', 'recent-deliverables-local')
+  } else if (result.host === 'claude') {
+    result.dataDir = join(homedir(), '.recent-deliverables', 'claude')
+  } else {
+    result.dataDir = join(homedir(), '.recent-deliverables')
+  }
+  if (process.env.RECENT_DELIVERABLES_DIRS) {
+    result.watchDirs.push(process.env.RECENT_DELIVERABLES_DIRS)
+  }
+  return result
+}
+
+function splitDirList(values) {
+  const dirs = []
+  for (const raw of values) {
+    if (typeof raw !== 'string') continue
+    // Ignore unresolved template variables such as ${user_config.watch_dirs}.
+    if (/^\$\{.+\}$/.test(raw.trim())) continue
+    for (const part of raw.split(/[,;\n]+/)) {
+      const trimmed = part.trim()
+      if (!trimmed || !isAbsolute(trimmed)) continue
+      dirs.push(resolve(trimmed))
+    }
+  }
+  return [...new Set(dirs)]
+}
+
+function discoverDefaultRoots(host, cliDirs, autoRoots = true) {
+  const roots = []
+  const seen = new Set()
+  const home = resolve(homedir())
+  const pluginsDir = resolve(join(home, '.gemini', 'config', 'plugins'))
+  const add = (dir, label) => {
+    if (!dir) return
+    const full = resolve(dir)
+    const key = process.platform === 'win32' ? full.toLowerCase() : full
+    if (seen.has(key)) return
+    // Avoid scanning the entire user profile root or drive root by default.
+    if (full === home || full === dirname(full)) return
+    if (!existsSync(full)) return
+    seen.add(key)
+    roots.push({ path: full, label: label || basenameOf(full) })
+  }
+
+  for (const dir of cliDirs) add(dir, '')
+  if (!autoRoots) return roots
+
+  const cwd = process.cwd()
+  const cwdLower = process.platform === 'win32' ? cwd.toLowerCase() : cwd
+  const pluginsLower = process.platform === 'win32' ? pluginsDir.toLowerCase() : pluginsDir
+  if (cwd && cwd !== home && cwd !== dirname(cwd) && !cwdLower.startsWith(pluginsLower)) {
+    add(cwd, basenameOf(cwd))
+  }
+
+  if (host === 'antigravity' || host === 'generic') {
+    add(join(home, '.gemini', 'antigravity', 'scratch'), 'Antigravity Scratch')
+  }
+  if (host === 'claude') {
+    const downloads = join(home, 'Downloads')
+    const documents = join(home, 'Documents')
+    if (roots.length === 0) {
+      if (existsSync(documents)) add(documents, 'Documents')
+      else if (existsSync(downloads)) add(downloads, 'Downloads')
+    }
+  }
+  return roots
+}
+
+function resolveAppHtmlPath() {
+  if (process.env.RECENT_DELIVERABLES_APP_HTML && existsSync(process.env.RECENT_DELIVERABLES_APP_HTML)) {
+    return process.env.RECENT_DELIVERABLES_APP_HTML
+  }
+  const sibling = join(HERE, 'app.html')
+  if (existsSync(sibling)) return sibling
+  return resolve(HERE, '..', 'dist', 'app.html')
+}
+
+function okResult(data, textOverride) {
+  return {
+    content: [{ type: 'text', text: textOverride ?? JSON.stringify(data) }],
+    structuredContent: data,
+  }
+}
+
+function errResult(err) {
+  const payload = {
+    error: err?.code || 'internal',
+    status: err?.status || 500,
+    path: err?.path,
+    message: err instanceof Error ? err.message : String(err),
+  }
+  return {
+    isError: true,
+    content: [{ type: 'text', text: JSON.stringify(payload) }],
+  }
+}
+
+function summarizeListMarkdown(listed, { category, query, limit = 20 } = {}) {
+  let items = listed.items || []
+  if (category && category !== 'all') {
+    if (category === 'present') items = items.filter((i) => i.origin === 'present')
+    else items = items.filter((i) => i.kind === category)
+  }
+  if (query) {
+    const q = query.toLowerCase()
+    items = items.filter((i) => `${i.name} ${i.description || ''} ${i.rootLabel || ''}`.toLowerCase().includes(q))
+  }
+  const shown = items.slice(0, limit)
+  if (shown.length === 0) {
+    return `No matching deliverables found across ${listed.stats?.roots ?? 0} tracked folders.`
+  }
+  const lines = shown.map((item, idx) => {
+    const size = item.bytes > 0 ? ` (${Math.max(1, Math.round(item.bytes / 1024))} KB)` : ''
+    const tag = item.origin === 'present' ? ' [Delivered]' : ''
+    return `${idx + 1}. **${item.name}**${tag}${size} — \`${item.path}\``
+  })
+  return `Found **${items.length}** deliverables across ${listed.stats?.roots ?? 0} folders (showing ${shown.length}):\n\n${lines.join('\n')}`
+}
+
+const args = parseArgs(process.argv.slice(2))
+const cliDirs = splitDirList(args.watchDirs)
+
+const service = createDeliverablesService({
+  dataDir: args.dataDir,
+  hostAdapter: {
+    getAutoRoots: async () => discoverDefaultRoots(args.host, cliDirs, args.autoRoots),
+    describeCapabilities: () => ({
+      open: true,
+      reveal: true,
+      delete: true,
+      rename: true,
+      organizer: true,
+      hostOpen: args.host === 'antigravity',
+    }),
+  },
+})
+
+const server = new McpServer({
+  name: 'recent-deliverables',
+  version: '1.7.0',
+})
+
+registerAppResource(
+  server,
+  'Recent Deliverables UI',
+  APP_URI,
+  {
+    description: 'Interactive Recent Deliverables file panel, preview modal, and organizer editor.',
+    _meta: {
+      ui: {
+        prefersBorder: false,
+      },
+    },
+  },
+  async () => {
+    const htmlPath = resolveAppHtmlPath()
+    const html = await readFile(htmlPath, 'utf8')
+    return {
+      contents: [
+        {
+          uri: APP_URI,
+          mimeType: RESOURCE_MIME_TYPE,
+          text: html,
+          _meta: {
+            ui: {
+              prefersBorder: false,
+            },
+          },
+        },
+      ],
+    }
+  },
+)
+
+registerAppTool(
+  server,
+  'open_recent_deliverables',
+  {
+    title: 'Recent Deliverables · 最近成品',
+    description: 'Open the interactive Recent Deliverables panel to browse, filter, preview, rename, organize, and safely trash generated files.',
+    inputSchema: {
+      category: z.string().optional().describe('Optional initial category filter (all, present, pdf, web, doc, sheet, slide, image, text, media, archive).'),
+      query: z.string().optional().describe('Optional initial search query.'),
+    },
+    _meta: {
+      ui: {
+        resourceUri: APP_URI,
+      },
+      'com.google.antigravity/ui': {
+        entrypoints: [
+          { type: 'aux_pane', title: '最近成品' },
+          { type: 'global', title: '最近成品' },
+        ],
+      },
+    },
+  },
+  async ({ category, query } = {}) => {
+    try {
+      const listed = await service.list()
+      const summary = summarizeListMarkdown(listed, { category, query, limit: 15 })
+      return {
+        content: [{ type: 'text', text: summary }],
+        structuredContent: {
+          initialFilter: category || '',
+          initialQuery: query || '',
+          host: args.host,
+          total: listed.items.length,
+          roots: listed.stats?.roots ?? 0,
+        },
+      }
+    } catch (err) {
+      return errResult(err)
+    }
+  },
+)
+
+server.registerTool(
+  'list_recent_deliverables',
+  {
+    title: 'List Recent Deliverables',
+    description: 'List recently generated deliverable files across tracked workspaces and folders without opening the UI.',
+    inputSchema: {
+      category: z.string().optional(),
+      query: z.string().optional(),
+      limit: z.number().int().min(1).max(200).optional(),
+    },
+  },
+  async ({ category, query, limit = 30 } = {}) => {
+    try {
+      const listed = await service.list()
+      const text = summarizeListMarkdown(listed, { category, query, limit })
+      let filtered = listed.items
+      if (category && category !== 'all') {
+        filtered = category === 'present'
+          ? filtered.filter((i) => i.origin === 'present')
+          : filtered.filter((i) => i.kind === category)
+      }
+      if (query) {
+        const q = query.toLowerCase()
+        filtered = filtered.filter((i) => `${i.name} ${i.description || ''} ${i.rootLabel || ''}`.toLowerCase().includes(q))
+      }
+      return okResult({
+        items: filtered.slice(0, limit).map(({ deleteToken, ...rest }) => rest),
+        total: filtered.length,
+        roots: listed.stats?.roots ?? 0,
+      }, text)
+    } catch (err) {
+      return errResult(err)
+    }
+  },
+)
+
+function registerAppOnlyTool(name, description, inputSchema, handler) {
+  registerAppTool(
+    server,
+    name,
+    {
+      title: name,
+      description,
+      inputSchema,
+      _meta: {
+        ui: {
+          resourceUri: APP_URI,
+          visibility: ['app'],
+        },
+      },
+    },
+    async (input) => {
+      try {
+        const data = await handler(input || {})
+        return okResult(data)
+      } catch (err) {
+        return errResult(err)
+      }
+    },
+  )
+}
+
+registerAppOnlyTool('rd_list', 'Fetch full deliverables list for the UI.', { force: z.boolean().optional() }, ({ force }) =>
+  service.list({ force }),
+)
+
+registerAppOnlyTool('rd_read_file', 'Read preview content for a listed file.', { path: z.string() }, ({ path }) =>
+  service.readFile(path),
+)
+
+registerAppOnlyTool(
+  'rd_open_file',
+  'Open or reveal a listed file with the desktop OS.',
+  { path: z.string(), action: z.enum(['open', 'reveal']).optional() },
+  ({ path, action }) => service.open(path, action || 'open'),
+)
+
+registerAppOnlyTool(
+  'rd_delete_file',
+  'Move a listed file to the OS trash.',
+  { path: z.string(), token: z.string() },
+  ({ path, token }) => service.deleteOne(path, token),
+)
+
+registerAppOnlyTool(
+  'rd_delete_batch',
+  'Move multiple listed files to the OS trash.',
+  { files: z.array(z.object({ path: z.string(), token: z.string() })) },
+  ({ files }) => service.deleteBatch(files),
+)
+
+registerAppOnlyTool(
+  'rd_rename_file',
+  'Rename a listed file safely.',
+  { path: z.string(), token: z.string(), name: z.string() },
+  ({ path, token, name }) => service.rename(path, token, name),
+)
+
+registerAppOnlyTool('rd_get_organizer', 'Load organizer preferences and roots.', {}, () =>
+  service.getOrganizer(),
+)
+
+registerAppOnlyTool(
+  'rd_save_organizer',
+  'Save organizer preferences with optimistic concurrency.',
+  { preferences: z.record(z.string(), z.any()), revision: z.string() },
+  ({ preferences, revision }) => service.saveOrganizer(preferences, revision),
+)
+
+registerAppOnlyTool('rd_get_weather', 'Fetch approximate-city weather.', {}, () =>
+  service.getWeather(),
+)
+
+registerAppOnlyTool('rd_get_ui_prefs', 'Load saved UI preferences.', {}, () =>
+  service.getUiPrefs(),
+)
+
+registerAppOnlyTool(
+  'rd_save_ui_prefs',
+  'Persist UI preferences.',
+  { patch: z.record(z.string(), z.any()) },
+  ({ patch }) => service.saveUiPrefs(patch),
+)
+
+const transport = new StdioServerTransport()
+await server.connect(transport)

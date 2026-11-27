@@ -4,7 +4,17 @@
 
 ![Recent Deliverables 1.7.0：自动识别分类和目录、胶囊编辑器和完整换行](https://raw.githubusercontent.com/FelixJiashengFu/dsh-recent-deliverables/main/docs/images/hero.png)
 
-[下载最新版](https://github.com/FelixJiashengFu/dsh-recent-deliverables/releases/latest) · [安装说明](./INSTALL.md) · [更新记录](./CHANGELOG.md) · [English](#english)
+[下载最新版](https://github.com/FelixJiashengFu/dsh-recent-deliverables/releases/latest) · [安装说明](./INSTALL.md) · [多平台适配指南](./docs/MULTI_PLATFORM.md) · [更新记录](./CHANGELOG.md) · [English](#english)
+
+## 多平台支持（Antigravity / Claude / Qoder / VS Code / 独立桌面）
+
+除了 DeepSeek Harness (DSH)，本仓库已提取共享核心（`packages/core`）与共享 React 界面（`packages/ui`），原生适配以下平台（详见 [多平台适配指南](./docs/MULTI_PLATFORM.md)）：
+
+- **Antigravity**：`adapters/antigravity-plugin`（MCP App 侧边栏 `aux_pane` + 全局栏 `global` + `hooks.json` 自动追踪）
+- **Claude Desktop / Cowork / Code**：`adapters/claude`（`.mcpb` Desktop 扩展包与 `claude-plugin` 命令行插件）
+- **Qoder**：`adapters/qoder-plugin`（原生本地插件 `recent-deliverables@local` + MCP 服务端）
+- **VS Code / Cursor / Antigravity IDE / Trae**：`adapters/vscode`（`.vsix` 侧边栏 Webview + 状态栏计数胶囊）
+- **独立桌面悬浮窗（QoderWork / 通用）**：`adapters/desktop`（本地鉴权服务 + Edge/Chrome `--app` 置顶悬浮窗）
 
 ## 1.7.0：自动识别，随心编辑，文字自然换行
 

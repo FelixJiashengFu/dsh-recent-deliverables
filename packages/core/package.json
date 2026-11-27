@@ -1,0 +1,19 @@
+{
+  "name": "@recent-deliverables/core",
+  "version": "1.7.0",
+  "description": "Shared core logic, file operations, organizer store, activity tracking, and deliverables service.",
+  "type": "module",
+  "exports": {
+    ".": "./src/service.js",
+    "./logic": "./src/logic.js",
+    "./file-operations": "./src/file-operations.js",
+    "./organizer": "./src/organizer.js",
+    "./weather": "./src/weather.js",
+    "./desktop": "./src/desktop.js",
+    "./activity-store": "./src/activity-store.js",
+    "./prefs-store": "./src/prefs-store.js"
+  },
+  "dependencies": {
+    "trash": "^9.0.0"
+  }
+}
