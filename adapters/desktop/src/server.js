@@ -131,7 +131,7 @@ export async function startDesktopServer({
         try {
           html = await readFile(htmlPath, 'utf8')
         } catch {
-          html = '<!doctype html><html><body><div id="root">Desktop UI not built. Run build script first.</div></body></html>'
+          html = '<!doctype html><html><body><div id="root"></div><p>Desktop UI not built. Run build script first.</p></body></html>'
         }
         const headers = {
           'content-type': 'text/html; charset=utf-8',
