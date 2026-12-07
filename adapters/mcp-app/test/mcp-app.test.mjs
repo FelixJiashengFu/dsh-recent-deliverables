@@ -49,14 +49,33 @@ test('MCP App server initializes, exposes Antigravity entrypoints, serves single
   assert.ok(html.length > 5000 && Buffer.byteLength(html, 'utf8') < 10 * 1024 * 1024)
   assert.equal(/<script\s+src=/i.test(html), false, 'must have zero external script tags')
 
-  const openRes = await client.callTool({ name: 'open_recent_deliverables', arguments: {} })
+  const openRes = await client.callTool({
+    name: 'open_recent_deliverables',
+    arguments: { directory: ws, mode: 'directories', focusPath: join(ws, 'summary.md') },
+  })
   assert.equal(openRes.isError, undefined)
   assert.equal(openRes.structuredContent.total, 1)
+  assert.equal(openRes.structuredContent.initialDirectory, ws)
+  assert.equal(openRes.structuredContent.initialMode, 'directories')
+  assert.equal(openRes.structuredContent.focusPath, join(ws, 'summary.md'))
+
+  const extraDoc = join(ws, 'brief.pdf')
+  await writeFile(extraDoc, '%PDF-1.4')
+  const presentRes = await client.callTool({
+    name: 'present_deliverable',
+    arguments: { path: extraDoc, description: 'Final executive brief', title: 'Exec brief' },
+  })
+  assert.equal(presentRes.isError, undefined)
+  assert.equal(presentRes.structuredContent.presented, true)
+  assert.equal(presentRes.structuredContent.item.origin, 'present')
+  assert.equal(presentRes.structuredContent.item.description, 'Final executive brief')
 
   const listRes = await client.callTool({ name: 'rd_list', arguments: { force: true } })
   const listed = listRes.structuredContent
-  assert.equal(listed.items.length, 1)
-  const item = listed.items[0]
+  assert.equal(listed.items.length, 2)
+  assert.ok(Array.isArray(listed.roots) && listed.roots.length >= 1)
+  const item = listed.items.find((i) => i.name === 'summary.md')
+  assert.ok(item)
 
   const readRes = await client.callTool({ name: 'rd_read_file', arguments: { path: item.path } })
   assert.equal(readRes.structuredContent.text, '# Summary\nDeliverable body')
@@ -99,11 +118,22 @@ test('hook-tracker records Antigravity and Claude Code PostToolUse events safely
   t.after(() => rm(base, { recursive: true, force: true }))
   const ws = join(base, 'proj')
   const dataDir = join(base, 'plugin-data')
+  const brainDir = join(base, '.gemini', 'antigravity', 'brain')
+  const brainConv = join(brainDir, 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee')
   await mkdir(ws)
+  await mkdir(join(brainConv, 'scratch'), { recursive: true })
   const f1 = join(ws, 'a.pdf')
   const f2 = join(ws, 'b.md')
+  const f3 = join(ws, 'report.html')
+  const artifactDoc = join(brainConv, 'walkthrough.md')
+  const scratchTemp = join(brainConv, 'scratch', 'draft.md')
+  const dotGitignore = join(ws, '.gitignore')
   await writeFile(f1, 'pdf')
   await writeFile(f2, 'md')
+  await writeFile(f3, '<html></html>')
+  await writeFile(artifactDoc, '# Walkthrough')
+  await writeFile(scratchTemp, '# Scratch')
+  await writeFile(dotGitignore, 'node_modules')
 
   const runHook = (payload) =>
     new Promise((resolvePromise, rejectPromise) => {
@@ -121,9 +151,10 @@ test('hook-tracker records Antigravity and Claude Code PostToolUse events safely
     hookEventName: 'PostToolUse',
     conversationId: 'conv-1',
     workspacePaths: [ws],
+    artifactDirectoryPath: brainConv,
     cwd: ws,
     lastUserInput: 'Generate a PDF report',
-    toolCall: { name: 'write_file', args: { TargetFile: f1 } },
+    toolCall: { name: 'write_file', args: { TargetFile: f1, ArtifactMetadata: { Summary: 'Executive report PDF' } } },
   })
   assert.equal(r1.code, 0)
   assert.equal(r1.out, '{}')
@@ -137,7 +168,30 @@ test('hook-tracker records Antigravity and Claude Code PostToolUse events safely
   assert.equal(r2.code, 0)
   assert.equal(r2.out, '{}')
 
+  const r3 = await runHook({
+    hookEventName: 'PostToolUse',
+    conversationId: 'conv-1',
+    workspacePaths: [ws],
+    artifactDirectoryPath: brainConv,
+    cwd: ws,
+    toolCall: {
+      name: 'apply_edits',
+      args: {
+        edits: [{ path: f3 }, { path: dotGitignore }, { path: scratchTemp }],
+      },
+    },
+  })
+  assert.equal(r3.code, 0)
+  assert.equal(r3.out, '{}')
+
   const activity = JSON.parse(await readFile(join(dataDir, 'activity.json'), 'utf8'))
-  assert.equal(activity.roots.length, 1)
-  assert.equal(activity.declared.length, 2)
+  assert.equal(activity.roots.length, 2)
+  const brainRoot = activity.roots.find((r) => r.path === brainDir)
+  assert.ok(brainRoot, 'Antigravity brain UUID should collapse into parent brain directory')
+  assert.equal(brainRoot.label, 'Antigravity Artifacts')
+  assert.equal(activity.declared.length, 3)
+  const pdfDeclared = activity.declared.find((d) => d.path === f1)
+  assert.equal(pdfDeclared.description, 'Executive report PDF')
+  assert.equal(activity.declared.some((d) => d.path === dotGitignore), false)
+  assert.equal(activity.declared.some((d) => d.path === scratchTemp), false)
 })

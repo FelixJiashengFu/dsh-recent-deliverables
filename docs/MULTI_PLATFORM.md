@@ -23,15 +23,16 @@ adapters/
 
 ## 各平台安装与使用
 
-### 1. Antigravity（已完成本地安装）
+### 1. Antigravity（已完成本地安装 · 1.8.0 Liquid Glass 适配版）
 - 已同步安装至：`~/.gemini/config/plugins/recent-deliverables/`
 - **入口**：
   - 右侧辅助栏（`aux_pane`）`+` 菜单 → **最近成品**
-  - 左侧全局导航栏（`global`）→ **最近成品**
-  - 对话中直接对 Agent 说「打开最近成品」
-- **增强特性**：
-  - `hooks.json` 自动记录 `write_file` / `edit_file` 产生的成品与工作区目录。
-  - 支持直接用 Antigravity 原生侧边栏预览文件（`toggle-aux-pane`），或一键附加到下一轮对话上下文。
+  - 左侧全局导航栏（`global`）→ **最近成品**（宽屏自动切换左右分栏预览工作台）
+  - 对话中直接对 Agent 说「打开最近成品」，支持 `category` / `query` / `directory` / `mode` / `focusPath`
+- **Antigravity 深度特性**：
+  - **Apple Liquid Glass 界面**：基于 WebGL2 实时折射、色散、边缘弯曲与阻尼弹簧物理重构搜索栏（水滴清除按钮）、分段切换透镜（`GlassLens`）、物理开关与复选框、玻璃浮窗与弹层，并支持在设置中切换浅色/深色与轻量磨砂模式。
+  - **智能目录归并与热更新**：`hooks.json` 覆盖 `SessionStart`、`PostToolUse`（含 `write_file` / `edit_file` / `apply_edits` / `create_pdf` 等）与 `Stop` 钩子；自动将各会话 `brain/<uuid>` 归并到统一的 **Antigravity Artifacts** 根目录并过滤 `scratch` / `tempmediaStorage` 临时文件，`activity.json` 变更后列表即时失效刷新。
+  - **工作区联动**：支持通过 `present_deliverable` 显式登记重要成品、一键多文件附加到下一轮对话上下文（`updateModelContext`）、快速向当前或新建后台对话发起「总结 / 审阅 / 新对话」（`sendMessage`），以及调用原生侧边栏预览文件（`toggle-aux-pane`）。
 
 ---
 

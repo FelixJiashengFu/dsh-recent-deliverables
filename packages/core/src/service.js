@@ -3,8 +3,10 @@ import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import {
+  ANTIGRAVITY_BRAIN_SKIP_DIRS,
   basenameOf,
   isAbsolutePath,
+  isAntigravityBrainDir,
   isJunkFileName,
   isPathInside,
   isSkippedDirName,
@@ -20,7 +22,7 @@ import { entryKey, followAlias, loadAliases, prepareRename, saveAliases, validFi
 import { createOrganizerStore, directoryPath } from './organizer.js'
 import { createWeatherService } from './weather.js'
 import { moveToTrash, openPath as defaultOpenPath, revealPath as defaultRevealPath } from './desktop.js'
-import { loadActivity } from './activity-store.js'
+import { loadActivity, recordActivity } from './activity-store.js'
 import { createPrefsStore } from './prefs-store.js'
 
 const MIN_ROOT_BUDGET = 200
@@ -106,6 +108,7 @@ async function walkRoot(root, maxDepth, extensions, sink) {
   } catch {
     return
   }
+  const isBrain = isAntigravityBrainDir(canonicalRoot)
   let frontier = [{ dir: root.path, depth: 0 }]
   while (frontier.length > 0) {
     const next = []
@@ -123,6 +126,7 @@ async function walkRoot(root, maxDepth, extensions, sink) {
         const entryName = entry.name
         if (sink.ignored(join(node.dir, entryName))) continue
         if (entry.isDirectory()) {
+          if (isBrain && ANTIGRAVITY_BRAIN_SKIP_DIRS.has(entryName)) continue
           if (!isSkippedDirName(entryName) && node.depth < maxDepth) {
             next.push({ dir: join(node.dir, entryName), depth: node.depth + 1 })
           }
@@ -196,6 +200,7 @@ export function createDeliverablesService({
     aliasError: null,
     renameQueue: Promise.resolve(),
     list: { at: 0, value: null },
+    activityMtimeMs: 0,
     building: null,
     files: { at: 0, rootsKey: '', items: [], visited: 0, truncated: false },
     servable: new Set(),
@@ -359,6 +364,8 @@ export function createDeliverablesService({
     const started = Date.now()
     const revision = state.revision
     const options = state.options
+    const actStat = activityFile ? await stat(activityFile).catch(() => null) : null
+    if (actStat) state.activityMtimeMs = actStat.mtimeMs
     const roots = await configuredRoots(false)
     const files = options.includeFiles ? await scanRoots(roots) : []
 
@@ -428,6 +435,7 @@ export function createDeliverablesService({
       revision,
       value: {
         items,
+        roots: roots.map(({ path, label, source }) => ({ path, label, source })),
         stats: {
           ...merged.counts,
           roots: roots.length,
@@ -478,6 +486,13 @@ export function createDeliverablesService({
 
     async list({ force = false } = {}) {
       if (force) state.list = { at: 0, value: null }
+      else if (activityFile) {
+        const actStat = await stat(activityFile).catch(() => null)
+        if (actStat && actStat.mtimeMs !== state.activityMtimeMs) {
+          state.activityMtimeMs = actStat.mtimeMs
+          invalidateFiles()
+        }
+      }
       for (;;) {
         const cached = state.list.value
         if (cached !== null && Date.now() - state.list.at < state.options.cacheMs) return cached
@@ -772,6 +787,52 @@ export function createDeliverablesService({
 
     async saveUiPrefs(patch) {
       return prefsStore.save(patch)
+    },
+
+    async presentDeliverable({ path: requestedPath, description = '', sessionId = '', sessionTitle = '' } = {}) {
+      const requested = typeof requestedPath === 'string' ? requestedPath.trim() : ''
+      if (!isAbsolutePath(requested)) throw serviceError('bad-path', 400)
+      let record
+      try {
+        record = await fileRecord(requested)
+      } catch {
+        throw serviceError('not-found', 404)
+      }
+      if (!record) throw serviceError('not-found', 404)
+      const cleanDesc = typeof description === 'string' ? description.trim().slice(0, 240) : ''
+      const cleanTitle = typeof sessionTitle === 'string' ? sessionTitle.trim().slice(0, 120) : ''
+      const cleanSession = typeof sessionId === 'string' ? sessionId.trim().slice(0, 128) : ''
+      const presentedAt = Date.now()
+      await recordActivity(activityFile, {
+        declared: [
+          {
+            path: requested,
+            description: cleanDesc,
+            sessionId: cleanSession,
+            sessionTitle: cleanTitle,
+            presentedAt,
+          },
+        ],
+      })
+      const actStat = activityFile ? await stat(activityFile).catch(() => null) : null
+      if (actStat) state.activityMtimeMs = actStat.mtimeMs
+      invalidateFiles()
+      const token = randomUUID()
+      const item = publicItem({
+        path: requested,
+        name: basenameOf(requested),
+        kind: kindOfPath(requested, state.options.extensions) ?? 'other',
+        origin: 'present',
+        description: cleanDesc,
+        sessionId: cleanSession,
+        sessionTitle: cleanTitle,
+        presentedAt,
+        ...record,
+        deleteToken: token,
+      })
+      state.servable.add(record.canonical)
+      state.deleteTickets.set(requested, { ...record, token, item })
+      return { presented: true, item }
     },
 
     invalidate() {

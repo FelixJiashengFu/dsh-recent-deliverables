@@ -1,8 +1,8 @@
 {
   "name": "recent-deliverables",
   "displayName": "Recent Deliverables · 最近成品",
-  "description": "Browse, preview, rename, organize, and safely trash recently produced deliverable files across workspaces in a dedicated sidebar or side-pane panel.",
-  "version": "1.7.0",
+  "description": "Apple Liquid Glass workbench for Antigravity: browse, preview, rename, organize, attach to chat, and safely trash recent deliverables across workspaces and artifacts.",
+  "version": "1.8.0",
   "logo": "assets/logo.svg",
   "author": {
     "name": "Jiasheng Fu",
@@ -11,8 +11,8 @@
   "homepage": "https://github.com/FelixJiashengFu/dsh-recent-deliverables",
   "repository": "https://github.com/FelixJiashengFu/dsh-recent-deliverables",
   "suggestedPrompts": [
-    "打开最近成品面板，查看最近生成的文件",
-    "列出我最近生成的 PDF、文档和网页成品",
-    "整理并按类型筛选当前工作区的最近成品"
+    "打开最近成品工作台，查看我最近的 PDF、网页和文档成品",
+    "列出当前工作区和 Antigravity Artifacts 里的最近成品",
+    "按目录整理并筛选最近生成的文件"
   ]
 }

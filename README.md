@@ -10,7 +10,7 @@
 
 除了 DeepSeek Harness (DSH)，本仓库已提取共享核心（`packages/core`）与共享 React 界面（`packages/ui`），原生适配以下平台（详见 [多平台适配指南](./docs/MULTI_PLATFORM.md)）：
 
-- **Antigravity**：`adapters/antigravity-plugin`（MCP App 侧边栏 `aux_pane` + 全局栏 `global` + `hooks.json` 自动追踪）
+- **Antigravity**：`adapters/antigravity-plugin`（1.8.0 Apple Liquid Glass 界面：WebGL2 折射/弹簧物理控件、全局分栏预览工作台、`Antigravity Artifacts` 自动归并、`present_deliverable` 显式交付、多文件对话上下文附加与 `hooks.json` 自动追踪）
 - **Claude Desktop / Cowork / Code**：`adapters/claude`（`.mcpb` Desktop 扩展包与 `claude-plugin` 命令行插件）
 - **Qoder**：`adapters/qoder-plugin`（原生本地插件 `recent-deliverables@local` + MCP 服务端）
 - **VS Code / Cursor / Antigravity IDE / Trae**：`adapters/vscode`（`.vsix` 侧边栏 Webview + 状态栏计数胶囊）

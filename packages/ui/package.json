@@ -1,6 +1,6 @@
 {
   "name": "@recent-deliverables/ui",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Shared React UI panel, capsule organizer editor, preview modal, and transport adapters for Recent Deliverables.",
   "type": "module",
   "exports": {

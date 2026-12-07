@@ -1,6 +1,6 @@
 {
   "name": "@recent-deliverables/desktop",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Standalone localhost companion server and borderless desktop window for Recent Deliverables (compatible with QoderWork, Claude Code CLI, and any agent).",
   "type": "module",
   "bin": {

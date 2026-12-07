@@ -31,6 +31,14 @@ import {
   selectionRange,
   weatherSymbol,
 } from './helpers.js'
+import {
+  GlassButton,
+  GlassCheckbox,
+  GlassSearchInput,
+  GlassSegmentedTabs,
+  GlassSurface,
+  GlassSwitch,
+} from './liquid-glass/primitives.tsx'
 
 const POLL_MS = 20000
 const COLLAPSED_POLL_MS = 60000
@@ -59,6 +67,9 @@ const ICON_PATHS = {
   attach: 'M21.4 11.1l-9.2 9.2a5 5 0 0 1-7.1-7.1l9.2-9.2a3.3 3.3 0 0 1 4.7 4.7l-9.2 9.2a1.7 1.7 0 0 1-2.4-2.4l8.5-8.5',
   pane: 'M3.5 5.5h17v13h-17zM14.5 5.5v13',
   float: 'M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4',
+  doc: 'M7 3.8h7.2L18.5 8v12.2a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4.8a1 1 0 0 1 1-1zM14 3.8V8.5h4.5M9.2 12.5h5.6M9.2 16h4',
+  eye: 'M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z',
+  newChat: 'M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8.5a1.5 1.5 0 0 1-1.5 1.5H9.5L5.5 20v-3H5a1.5 1.5 0 0 1-1.5-1.5V7A1.5 1.5 0 0 1 5 5.5zM12 8.8v4.8M9.6 11.2h4.8',
 }
 
 function base64ToBlobUrl(base64, mime) {
@@ -66,6 +77,26 @@ function base64ToBlobUrl(base64, mime) {
   const bytes = new Uint8Array(binary.length)
   for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
   return URL.createObjectURL(new Blob([bytes], { type: mime }))
+}
+
+function copyViaFallback(text) {
+  const area = document.createElement('textarea')
+  area.value = text
+  area.setAttribute('readonly', '')
+  area.style.position = 'fixed'
+  area.style.left = '-9999px'
+  area.style.opacity = '0'
+  document.body.appendChild(area)
+  area.select()
+  let ok = false
+  try {
+    ok = document.execCommand('copy')
+  } catch {
+    ok = false
+  } finally {
+    area.remove()
+  }
+  return ok
 }
 
 /**
@@ -87,7 +118,7 @@ export function createDeliverablesPanel(React) {
         viewBox: '0 0 24 24',
         fill: name === 'spark' ? 'currentColor' : 'none',
         stroke: name === 'spark' ? 'none' : 'currentColor',
-        strokeWidth: 1.7,
+        strokeWidth: 1.75,
         strokeLinecap: 'round',
         strokeLinejoin: 'round',
         'aria-hidden': 'true',
@@ -109,8 +140,15 @@ export function createDeliverablesPanel(React) {
     onLayoutChange,
     hostLocale,
     theme,
+    hostName,
+    surfaceMode,
+    maxInlineHeight,
+    onLanguageChange,
     initialFilter,
     initialQuery,
+    initialDirectory,
+    initialMode,
+    focusPath,
     refreshSignal,
   }) {
     const isFloating = layout === 'floating'
@@ -128,9 +166,23 @@ export function createDeliverablesPanel(React) {
     })
 
     const [ui, setUi] = React.useState(() =>
-      normalizeUiState(initialFilter ? { filter: initialFilter } : null),
+      normalizeUiState({
+        ...(initialFilter ? { filter: initialFilter } : {}),
+        ...(initialDirectory ? { directory: initialDirectory } : {}),
+        ...(initialMode ? { filterMode: initialMode } : {}),
+      }),
     )
     const [activeLang, setActiveLang] = React.useState(() => detectLanguage(hostLocale))
+    const [systemDark, setSystemDark] = React.useState(() => {
+      try {
+        return typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)')?.matches
+      } catch {
+        return false
+      }
+    })
+    const [panelWidth, setPanelWidth] = React.useState(() =>
+      typeof window !== 'undefined' && !isFloating ? window.innerWidth : 360,
+    )
     const [organizerTab, setOrganizerTab] = React.useState(null)
     const [settingsOpen, setSettingsOpen] = React.useState(false)
     const [avatarLoading, setAvatarLoading] = React.useState(false)
@@ -141,6 +193,7 @@ export function createDeliverablesPanel(React) {
     const [deleting, setDeleting] = React.useState(null)
     const [selectionMode, setSelectionMode] = React.useState(false)
     const [selected, setSelected] = React.useState(() => new Set())
+    const [attachedPaths, setAttachedPaths] = React.useState(() => new Set())
     const [batchBusy, setBatchBusy] = React.useState(false)
     const [renaming, setRenaming] = React.useState(null)
     const [heartBursts, setHeartBursts] = React.useState([])
@@ -157,6 +210,7 @@ export function createDeliverablesPanel(React) {
     const settingsButtonRef = React.useRef(null)
     const avatarFileRef = React.useRef(null)
     const renameRef = React.useRef(null)
+    const pendingFocusRef = React.useRef(typeof focusPath === 'string' ? focusPath : '')
     const deletingRef = React.useRef(new Set())
     const removedTokensRef = React.useRef(new Map())
     const pendingRenamesRef = React.useRef(new Map())
@@ -178,6 +232,13 @@ export function createDeliverablesPanel(React) {
     sizeRef.current = ui.size
     positionRef.current = position
 
+    const resolvedTheme =
+      ui.themeMode === 'auto'
+        ? (theme === 'dark' || theme === 'light' ? theme : systemDark ? 'dark' : 'light')
+        : ui.themeMode
+    const glassDisabled = ui.glassStyle === 'frosted'
+    const isSplitWorkbench = !isFloating && panelWidth >= 780 && surfaceMode !== 'inline'
+
     const t = React.useCallback((key, params) => translate(activeLang, key, params), [activeLang])
 
     const showToast = React.useCallback((message) => {
@@ -187,16 +248,63 @@ export function createDeliverablesPanel(React) {
     }, [])
 
     React.useEffect(() => {
+      if (typeof window === 'undefined' || !window.matchMedia) return undefined
+      const mq = window.matchMedia('(prefers-color-scheme: dark)')
+      const sync = () => setSystemDark(mq.matches)
+      sync()
+      mq.addEventListener?.('change', sync)
+      return () => mq.removeEventListener?.('change', sync)
+    }, [])
+
+    React.useEffect(() => {
+      if (isFloating || typeof document === 'undefined') return
+      document.documentElement.dataset.theme = resolvedTheme
+      document.documentElement.classList.toggle('dark', resolvedTheme === 'dark')
+    }, [isFloating, resolvedTheme])
+
+    React.useEffect(() => {
+      const node = panelRef.current
+      if (!node || isFloating || typeof ResizeObserver !== 'function') return undefined
+      const measure = () => setPanelWidth(node.getBoundingClientRect().width)
+      measure()
+      const ro = new ResizeObserver(measure)
+      ro.observe(node)
+      return () => ro.disconnect()
+    }, [isFloating, ui.collapsed])
+
+    React.useEffect(() => {
       const hostLang = detectLanguage(hostLocale)
-      setActiveLang(ui.language === 'auto' ? hostLang : ui.language)
-    }, [hostLocale, ui.language])
+      const nextLang = ui.language === 'auto' ? hostLang : ui.language
+      setActiveLang(nextLang)
+      onLanguageChange?.(nextLang)
+    }, [hostLocale, ui.language, onLanguageChange])
 
     React.useEffect(() => {
       if (typeof initialQuery === 'string' && initialQuery.length > 0) setQuery(initialQuery)
       if (typeof initialFilter === 'string' && initialFilter.length > 0) {
         setUi((current) => ({ ...current, filter: initialFilter, filterMode: 'categories' }))
       }
-    }, [initialFilter, initialQuery])
+      if (typeof initialDirectory === 'string' && initialDirectory.length > 0) {
+        setUi((current) => ({ ...current, directory: initialDirectory, filterMode: 'directories' }))
+      }
+      if (initialMode === 'categories' || initialMode === 'directories') {
+        setUi((current) => ({ ...current, filterMode: initialMode }))
+      }
+      if (typeof focusPath === 'string' && focusPath.length > 0) {
+        pendingFocusRef.current = focusPath
+      }
+    }, [initialFilter, initialQuery, initialDirectory, initialMode, focusPath])
+
+    React.useEffect(() => {
+      const target = pendingFocusRef.current
+      if (!target || snapshot.items.length === 0) return
+      const lower = target.toLowerCase()
+      const match = snapshot.items.find((item) => item.path === target || item.path.toLowerCase() === lower)
+      if (match) {
+        pendingFocusRef.current = ''
+        setPreview(match)
+      }
+    }, [snapshot.items])
 
     React.useEffect(() => {
       let cancelled = false
@@ -207,7 +315,9 @@ export function createDeliverablesPanel(React) {
           const normalized = normalizeUiState(loaded)
           setUi((current) => ({
             ...normalized,
-            ...(initialFilter ? { filter: initialFilter } : {}),
+            ...(initialFilter ? { filter: initialFilter, filterMode: 'categories' } : {}),
+            ...(initialDirectory ? { directory: initialDirectory, filterMode: 'directories' } : {}),
+            ...(initialMode ? { filterMode: initialMode } : {}),
             collapsed: isFloating ? normalized.collapsed : false,
           }))
           if (normalized.right !== null && normalized.top !== null) {
@@ -216,11 +326,10 @@ export function createDeliverablesPanel(React) {
         })
         .catch(() => {})
       return () => { cancelled = true }
-    }, [transport, isFloating, initialFilter])
+    }, [transport, isFloating, initialFilter, initialDirectory, initialMode])
 
     const loadList = React.useCallback(async (force = false) => {
       if (inFlightLoadRef.current) return inFlightLoadRef.current
-      const cur = snapshotRef.current
       setSnapshot((prev) =>
         prev.items.length > 0
           ? { ...prev, refreshing: true }
@@ -445,7 +554,7 @@ export function createDeliverablesPanel(React) {
     }, [preview, transport])
 
     React.useEffect(() => {
-      if (preview === null) return undefined
+      if (preview === null || isSplitWorkbench) return undefined
       const onKeyDown = (event) => {
         if (event.key === 'Escape') {
           event.stopPropagation()
@@ -459,7 +568,7 @@ export function createDeliverablesPanel(React) {
         window.removeEventListener('keydown', onKeyDown, true)
         if (focused !== null && typeof focused.focus === 'function') focused.focus()
       }
-    }, [preview])
+    }, [preview, isSplitWorkbench])
 
     React.useEffect(
       () => () => {
@@ -808,21 +917,33 @@ export function createDeliverablesPanel(React) {
       }
     }
 
-    const handleAttachToChat = async (item) => {
+    const toggleAttachToChat = async (item) => {
       if (typeof transport.attachToChat !== 'function') return
+      const next = new Set(attachedPaths)
+      if (!next.delete(item.path)) next.add(item.path)
+      setAttachedPaths(next)
+      const list = snapshotRef.current.items.filter((entry) => next.has(entry.path))
       try {
-        await transport.attachToChat(item)
-        showToast(t('attachedToChat'))
+        await transport.attachToChat(list.length > 0 ? list : [])
+        showToast(next.size > 0 ? t('attached.count', { n: next.size }) : t('attached.clear'))
       } catch (err) {
         showToast(t('toast.openFailed', { message: err instanceof Error ? err.message : String(err) }))
       }
     }
 
-    const handleAskAgent = async (item) => {
+    const clearAttached = async () => {
+      setAttachedPaths(new Set())
+      if (typeof transport.attachToChat !== 'function') return
+      try {
+        await transport.attachToChat([])
+      } catch {}
+    }
+
+    const handleAskAgent = async (item, intent = 'inspect', target = 'current') => {
       if (typeof transport.askAgent !== 'function') return
       try {
-        await transport.askAgent(item)
-        showToast(t('sentToAgent'))
+        await transport.askAgent(item, intent, target)
+        showToast(t(target === 'new' ? 'ask.sentNewChat' : 'sentToAgent'))
       } catch (err) {
         showToast(t('toast.openFailed', { message: err instanceof Error ? err.message : String(err) }))
       }
@@ -916,6 +1037,11 @@ export function createDeliverablesPanel(React) {
           if (next.delete(edit.item.path)) next.add(body.item.path)
           return next
         })
+        setAttachedPaths((current) => {
+          const next = new Set(current)
+          if (next.delete(edit.item.path)) next.add(body.item.path)
+          return next
+        })
         if (preview?.path === edit.item.path) setPreview(body.item)
         if (renameRef.current === edit) cancelRename()
         showToast(t('rename.done'))
@@ -994,12 +1120,13 @@ export function createDeliverablesPanel(React) {
         await navigator.clipboard.writeText(value)
         showToast(t(toastKey))
       } catch {
-        showToast(t('toast.openFailed', { message: 'clipboard' }))
+        if (copyViaFallback(value)) showToast(t(toastKey))
+        else showToast(t('toast.openFailed', { message: 'clipboard' }))
       }
     }
 
     const activate = (item) => {
-      if (item.previewable === true) setPreview(item)
+      if (isSplitWorkbench || item.previewable === true) setPreview(item)
       else if (typeof transport.openInHost === 'function') void openInHost(item)
       else void openNative(item)
     }
@@ -1301,26 +1428,40 @@ export function createDeliverablesPanel(React) {
         'div',
         { className: 'rd-editor-backdrop', onPointerDown: (event) => { if (event.target === event.currentTarget && !busy) setOrganizerTab(null) } },
         h(
-          'section',
-          { className: 'rd-editor', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'rd-organizer-title', ref: dialogRef },
+          GlassSurface,
+          {
+            variant: 'pane',
+            theme: resolvedTheme,
+            glassDisabled,
+            className: 'rd-editor',
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-labelledby': 'rd-organizer-title',
+            ref: dialogRef,
+          },
           h('div', { className: 'rd-editor-cap', 'aria-hidden': 'true' }),
           h(
             'header',
             { className: 'rd-editor-head' },
-            h('span', { className: 'rd-editor-orb' }, h(Icon, { name: 'stack', size: 22 })),
+            h('span', { className: 'rd-editor-orb' }, h(Icon, { name: 'stack', size: 20 })),
             h('div', { className: 'rd-editor-heading' }, h('h2', { id: 'rd-organizer-title' }, t('organizer.title')), h('p', null, t('organizer.subtitle'))),
             iconButton('close', t('close'), () => setOrganizerTab(null)),
           ),
           h(
             'div',
             { className: 'rd-editor-navigation' },
-            h(
-              'div',
-              { className: 'rd-editor-tabs', role: 'tablist', 'aria-label': t('organizer.title') },
-              [['categories', t('organizer.categories')], ['directories', t('organizer.directories')]].map(([key, name]) =>
-                h('button', { key, type: 'button', role: 'tab', 'aria-selected': tab === key, disabled: busy, onClick: () => setTab(key) }, name),
-              ),
-            ),
+            h(GlassSegmentedTabs, {
+              role: 'tablist',
+              'aria-label': t('organizer.title'),
+              size: 'sm',
+              glassDisabled,
+              value: tab,
+              onValueChange: (next) => { if (!busy) setTab(next) },
+              options: [
+                { value: 'categories', label: t('organizer.categories') },
+                { value: 'directories', label: t('organizer.directories') },
+              ],
+            }),
             h('span', { className: 'rd-editor-auto' }, h(Icon, { name: 'spark', size: 12 }), t('organizer.autoOn')),
           ),
           h(
@@ -1329,7 +1470,12 @@ export function createDeliverablesPanel(React) {
             phase === 'loading'
               ? h('div', { className: 'rd-editor-loading', role: 'status' }, h('span', { className: 'rd-spinner' }), t('organizer.loading'))
               : !data
-                ? h('div', { className: 'rd-editor-loading', role: 'alert' }, error, h('button', { type: 'button', className: 'rd-btn', onClick: load }, t('retry')))
+                ? h(
+                    'div',
+                    { className: 'rd-editor-loading', role: 'alert' },
+                    error,
+                    h(GlassButton, { variant: 'clear', size: 'sm', glassDisabled, onClick: load }, t('retry')),
+                  )
                 : tab === 'categories'
                   ? h(
                       React.Fragment,
@@ -1354,21 +1500,20 @@ export function createDeliverablesPanel(React) {
                                 h('span', { className: 'rd-editor-caption' }, t(filter.custom ? 'organizer.custom' : 'organizer.automatic'), ' · ', t('footer.count', { n: filter.count })),
                               ),
                               h(
-                                'label',
+                                'div',
                                 { className: 'rd-editor-toggle-label' },
-                                h('input', {
-                                  type: 'checkbox',
-                                  className: 'rd-editor-switch',
+                                h(GlassSwitch, {
+                                  size: 'sm',
+                                  glassDisabled,
                                   disabled: busy || filter.key === 'all',
                                   checked: !draft.categories.hidden.includes(filter.key),
                                   'aria-label': `${t('organizer.showCategory')} — ${filter.key}`,
-                                  onChange: (event) =>
+                                  onChange: (checked) =>
                                     edit((next) => {
                                       next.categories.hidden = next.categories.hidden.filter((id) => id !== filter.key)
-                                      if (!event.target.checked) next.categories.hidden.push(filter.key)
+                                      if (!checked) next.categories.hidden.push(filter.key)
                                     }),
                                 }),
-                                t('organizer.show'),
                               ),
                               h(
                                 'div',
@@ -1470,7 +1615,7 @@ export function createDeliverablesPanel(React) {
                             h(
                               'div',
                               { className: 'rd-editor-card-row' },
-                              h('span', { className: 'rd-editor-type' }, h(Icon, { name: 'folder', size: 18 })),
+                              h('span', { className: 'rd-editor-type' }, h(Icon, { name: 'folder', size: 17 })),
                               h(
                                 'div',
                                 { className: 'rd-editor-card-main' },
@@ -1478,20 +1623,20 @@ export function createDeliverablesPanel(React) {
                                 h('span', { className: 'rd-editor-caption' }, t(root.source === 'manual' ? 'organizer.manual' : 'organizer.automatic'), root.available === false ? ` · ${t('organizer.unavailable')}` : '', inherited ? ` · ${t('organizer.parentDisabled')}` : ''),
                               ),
                               h(
-                                'label',
+                                'div',
                                 { className: 'rd-editor-toggle-label' },
-                                h('input', {
-                                  type: 'checkbox',
-                                  className: 'rd-editor-switch',
+                                h(GlassSwitch, {
+                                  size: 'sm',
+                                  glassDisabled,
                                   disabled: busy || inherited || root.profileBlocked,
                                   checked: enabled,
-                                  onChange: (event) =>
+                                  'aria-label': `${t('organizer.collect')} — ${name}`,
+                                  onChange: (checked) =>
                                     edit((next) => {
                                       next.directories.disabled = next.directories.disabled.filter((path) => path !== root.path)
-                                      if (!event.target.checked) next.directories.disabled.push(root.path)
+                                      if (!checked) next.directories.disabled.push(root.path)
                                     }),
                                 }),
-                                t('organizer.collect'),
                               ),
                               h(
                                 'div',
@@ -1538,7 +1683,7 @@ export function createDeliverablesPanel(React) {
                             onChange: (event) => setNewPath(event.target.value),
                             onKeyDown: (event) => { if (event.key === 'Enter') { event.preventDefault(); addPath() } },
                           }),
-                          h('button', { type: 'button', className: 'rd-btn', disabled: busy || !newPath.trim(), onClick: addPath }, t('organizer.add')),
+                          h(GlassButton, { variant: 'clear', size: 'sm', glassDisabled, disabled: busy || !newPath.trim(), onClick: addPath }, t('organizer.add')),
                         ),
                       ),
                       h('p', { className: 'rd-editor-note' }, t('organizer.filesSafe')),
@@ -1550,8 +1695,19 @@ export function createDeliverablesPanel(React) {
             { className: 'rd-editor-footer' },
             h('span', { className: 'rd-editor-save-state', role: 'status' }, t(busy ? 'organizer.saving' : dirty ? 'organizer.unsaved' : 'organizer.autoHint')),
             h('button', { type: 'button', className: 'rd-link', disabled: busy || !data, onClick: () => { setDraft(blankOrganizer()); setNewPath(''); setError(null) } }, t('organizer.reset')),
-            h('button', { type: 'button', className: 'rd-btn', disabled: busy, onClick: () => setOrganizerTab(null) }, t('organizer.cancel')),
-            h('button', { type: 'button', className: 'rd-btn rd-editor-save', disabled: phase !== 'ready' || !data, onClick: save }, busy ? h('span', { className: 'rd-spinner' }) : h(Icon, { name: 'check', size: 14 }), t(busy ? 'organizer.saving' : 'organizer.save')),
+            h(GlassButton, { variant: 'clear', size: 'sm', glassDisabled, disabled: busy, onClick: () => setOrganizerTab(null) }, t('organizer.cancel')),
+            h(
+              GlassButton,
+              {
+                variant: 'tinted',
+                size: 'sm',
+                glassDisabled,
+                disabled: phase !== 'ready' || !data,
+                icon: busy ? h('span', { className: 'rd-spinner sm' }) : h(Icon, { name: 'check', size: 13 }),
+                onClick: save,
+              },
+              t(busy ? 'organizer.saving' : 'organizer.save'),
+            ),
           ),
         ),
       )
@@ -1569,52 +1725,93 @@ export function createDeliverablesPanel(React) {
         ),
         h(
           'div',
-          { className: 'rd-settings-group' },
+          { className: 'rd-settings-card' },
           h('span', { className: 'rd-settings-label' }, t('settings.language')),
-          h(
-            'div',
-            { className: 'rd-settings-languages', role: 'group', 'aria-label': t('settings.language') },
-            [['auto', t('settings.auto')], ['zh', '中文'], ['en', 'English']].map(([value, label]) =>
-              h('button', { key: value, type: 'button', className: 'rd-settings-choice', 'aria-pressed': ui.language === value, onClick: () => changeLanguage(value) }, label),
-            ),
-          ),
+          h(GlassSegmentedTabs, {
+            role: 'radiogroup',
+            'aria-label': t('settings.language'),
+            size: 'xs',
+            fullWidth: true,
+            glassDisabled,
+            value: ui.language,
+            onValueChange: changeLanguage,
+            options: [
+              { value: 'auto', label: t('settings.auto') },
+              { value: 'zh', label: '中文' },
+              { value: 'en', label: 'English' },
+            ],
+          }),
+          h('span', { className: 'rd-settings-label' }, t('settings.theme')),
+          h(GlassSegmentedTabs, {
+            role: 'radiogroup',
+            'aria-label': t('settings.theme'),
+            size: 'xs',
+            fullWidth: true,
+            glassDisabled,
+            value: ui.themeMode,
+            onValueChange: (themeMode) => updatePreference({ themeMode }),
+            options: [
+              { value: 'auto', label: t('settings.themeAuto') },
+              { value: 'light', label: t('settings.themeLight') },
+              { value: 'dark', label: t('settings.themeDark') },
+            ],
+          }),
+          h('span', { className: 'rd-settings-label' }, t('settings.glass')),
+          h(GlassSegmentedTabs, {
+            role: 'radiogroup',
+            'aria-label': t('settings.glass'),
+            size: 'xs',
+            fullWidth: true,
+            glassDisabled,
+            value: ui.glassStyle,
+            onValueChange: (glassStyle) => updatePreference({ glassStyle }),
+            options: [
+              { value: 'liquid', label: t('settings.glassLiquid') },
+              { value: 'frosted', label: t('settings.glassFrosted') },
+            ],
+          }),
+          h('p', { className: 'rd-settings-hint' }, t('settings.glassHint')),
         ),
         h(
           'div',
-          { className: 'rd-settings-group' },
-          h('span', { className: 'rd-settings-label' }, t('settings.time')),
+          { className: 'rd-settings-card' },
           h(
             'div',
-            { className: 'rd-settings-languages', role: 'group', 'aria-label': t('settings.time') },
-            [true, false].map((value) =>
-              h('button', { type: 'button', key: String(value), className: 'rd-settings-choice', 'aria-pressed': ui.showTime === value, onClick: () => updatePreference({ showTime: value }) }, t(value ? 'settings.timeShow' : 'settings.timeHide')),
-            ),
+            { className: 'rd-settings-row' },
+            h('span', { className: 'rd-settings-label' }, t('settings.time')),
+            h(GlassSwitch, {
+              size: 'sm',
+              glassDisabled,
+              checked: ui.showTime,
+              'aria-label': t('settings.time'),
+              onChange: (showTime) => updatePreference({ showTime }),
+            }),
           ),
           h('p', { className: 'rd-settings-hint' }, t('settings.timeHint')),
-        ),
-        h(
-          'div',
-          { className: 'rd-settings-group' },
-          h('span', { className: 'rd-settings-label' }, t('settings.clock')),
           h(
             'div',
-            { className: 'rd-settings-languages', role: 'group', 'aria-label': t('settings.clock') },
-            [true, false].map((value) =>
-              h('button', { type: 'button', key: String(value), className: 'rd-settings-choice', 'aria-pressed': ui.showClock === value, onClick: () => updatePreference({ showClock: value }) }, t(value ? 'settings.clockShow' : 'settings.clockHide')),
-            ),
+            { className: 'rd-settings-row' },
+            h('span', { className: 'rd-settings-label' }, t('settings.clock')),
+            h(GlassSwitch, {
+              size: 'sm',
+              glassDisabled,
+              checked: ui.showClock,
+              'aria-label': t('settings.clock'),
+              onChange: (showClock) => updatePreference({ showClock }),
+            }),
           ),
           h('p', { className: 'rd-settings-hint' }, t('settings.clockHint')),
-        ),
-        h(
-          'div',
-          { className: 'rd-settings-group' },
-          h('span', { className: 'rd-settings-label' }, t('settings.weather')),
           h(
             'div',
-            { className: 'rd-settings-languages', role: 'group', 'aria-label': t('settings.weather') },
-            [true, false].map((value) =>
-              h('button', { type: 'button', key: String(value), className: 'rd-settings-choice', 'aria-pressed': ui.showWeather === value, onClick: () => updatePreference({ showWeather: value }) }, t(value ? 'settings.weatherShow' : 'settings.weatherHide')),
-            ),
+            { className: 'rd-settings-row' },
+            h('span', { className: 'rd-settings-label' }, t('settings.weather')),
+            h(GlassSwitch, {
+              size: 'sm',
+              glassDisabled,
+              checked: ui.showWeather,
+              'aria-label': t('settings.weather'),
+              onChange: (showWeather) => updatePreference({ showWeather }),
+            }),
           ),
           h('p', { className: 'rd-settings-hint' }, t('settings.weatherHint')),
           renderAmbientStatus(true),
@@ -1622,21 +1819,21 @@ export function createDeliverablesPanel(React) {
         isFloating
           ? h(
               'div',
-              { className: 'rd-settings-group' },
+              { className: 'rd-settings-card' },
               h('span', { className: 'rd-settings-label' }, t('resize.settings')),
               h('p', { className: 'rd-settings-hint' }, t('resize.settingsHint')),
-              h('button', { type: 'button', className: 'rd-btn', onClick: resetSize }, t('resize.reset')),
+              h('div', { className: 'rd-settings-actions' }, h(GlassButton, { variant: 'clear', size: 'sm', glassDisabled, onClick: resetSize }, t('resize.reset'))),
             )
           : null,
         h(
           'div',
-          { className: 'rd-settings-group' },
+          { className: 'rd-settings-card' },
           h('span', { className: 'rd-settings-label' }, t('settings.character')),
           h('p', { className: 'rd-settings-hint' }, t('settings.characterHint')),
           h(
             'div',
             { className: 'rd-avatar-grid', role: 'group', 'aria-label': t('settings.character') },
-            h('button', { type: 'button', className: 'rd-settings-choice rd-avatar-choice', title: t('settings.default'), 'aria-pressed': ui.avatar.kind === 'default', onClick: () => updatePreference({ avatar: normalizeAvatar(null) }) }, h(Icon, { name: 'stack', size: 20 })),
+            h('button', { type: 'button', className: 'rd-settings-choice rd-avatar-choice', title: t('settings.default'), 'aria-pressed': ui.avatar.kind === 'default', onClick: () => updatePreference({ avatar: normalizeAvatar(null) }) }, h(Icon, { name: 'stack', size: 19 })),
             AVATAR_PRESETS.map((emoji) =>
               h('button', { key: emoji, type: 'button', className: 'rd-settings-choice rd-avatar-choice', 'aria-pressed': ui.avatar.kind === 'emoji' && ui.avatar.value === emoji, onClick: () => updatePreference({ avatar: { kind: 'emoji', value: emoji } }) }, emoji),
             ),
@@ -1645,7 +1842,7 @@ export function createDeliverablesPanel(React) {
           h('input', {
             id: 'rd-avatar-custom',
             type: 'text',
-            className: 'rd-input rd-settings-custom',
+            className: 'rd-settings-custom',
             maxLength: 32,
             value: ui.avatar.kind === 'emoji' ? ui.avatar.value : '',
             placeholder: t('settings.customPlaceholder'),
@@ -1654,7 +1851,17 @@ export function createDeliverablesPanel(React) {
           h(
             'div',
             { className: 'rd-settings-actions' },
-            h('button', { type: 'button', className: 'rd-btn', disabled: avatarLoading, onClick: () => avatarFileRef.current?.click() }, t(avatarLoading ? 'settings.uploading' : 'settings.upload')),
+            h(
+              GlassButton,
+              {
+                variant: 'clear',
+                size: 'sm',
+                glassDisabled,
+                disabled: avatarLoading,
+                onClick: () => avatarFileRef.current?.click(),
+              },
+              t(avatarLoading ? 'settings.uploading' : 'settings.upload'),
+            ),
             h('button', { type: 'button', className: 'rd-link', onClick: () => updatePreference({ avatar: normalizeAvatar(null) }) }, t('settings.reset')),
           ),
           h('input', { type: 'file', accept: AVATAR_IMAGE_TYPES.join(','), hidden: true, ref: avatarFileRef, onChange: uploadCharacter }),
@@ -1676,18 +1883,32 @@ export function createDeliverablesPanel(React) {
         meta.push(item.rootLabel)
       }
       const action = pending !== null && pending.endsWith(`:${item.path}`) ? pending : null
+      const isAttached = attachedPaths.has(item.path)
+      const isActive = preview?.path === item.path
+
       return h(
         'div',
-        { className: 'rd-row', role: 'listitem', key: item.path, 'data-rd-index': index, 'data-selected': selected.has(item.path) },
+        {
+          className: 'rd-row',
+          role: 'listitem',
+          key: item.path,
+          'data-rd-index': index,
+          'data-selected': selected.has(item.path),
+          'data-active': isActive,
+        },
         selectionMode
-          ? h('input', {
-              type: 'checkbox',
-              className: 'rd-check',
-              'aria-label': t('select.row', { name: item.name }),
-              checked: selected.has(item.path),
-              disabled: batchBusy,
-              onChange: () => toggleSelection(item.path),
-            })
+          ? h(
+              'div',
+              { className: 'rd-check-slot' },
+              h(GlassCheckbox, {
+                size: 20,
+                glassDisabled,
+                checked: selected.has(item.path),
+                disabled: batchBusy,
+                'aria-label': t('select.row', { name: item.name }),
+                onChange: () => toggleSelection(item.path),
+              }),
+            )
           : null,
         h(
           'div',
@@ -1774,10 +1995,10 @@ export function createDeliverablesPanel(React) {
             ? h('button', { className: 'rd-mini', type: 'button', disabled: action !== null, title: t('openInHost'), 'aria-label': `${t('openInHost')} — ${item.name}`, onClick: () => void openInHost(item) }, h(Icon, { name: 'pane', size: 13 }))
             : null,
           typeof transport.attachToChat === 'function'
-            ? h('button', { className: 'rd-mini', type: 'button', title: t('attachToChat'), 'aria-label': `${t('attachToChat')} — ${item.name}`, onClick: () => void handleAttachToChat(item) }, h(Icon, { name: 'attach', size: 13 }))
+            ? h('button', { className: 'rd-mini', type: 'button', 'data-attached': isAttached ? 'true' : 'false', title: t('attached.toggle'), 'aria-label': `${t('attachToChat')} — ${item.name}`, onClick: () => void toggleAttachToChat(item) }, h(Icon, { name: 'attach', size: 13 }))
             : null,
           typeof transport.askAgent === 'function'
-            ? h('button', { className: 'rd-mini', type: 'button', title: t('askAgent'), 'aria-label': `${t('askAgent')} — ${item.name}`, onClick: () => void handleAskAgent(item) }, h(Icon, { name: 'send', size: 13 }))
+            ? h('button', { className: 'rd-mini', type: 'button', title: t('askAgent'), 'aria-label': `${t('askAgent')} — ${item.name}`, onClick: () => void handleAskAgent(item, 'inspect', 'current') }, h(Icon, { name: 'send', size: 13 }))
             : null,
           h('button', { className: 'rd-mini', type: 'button', disabled: snapshot.capabilities?.open === false || action !== null, title: t('open'), 'aria-label': `${t('open')} — ${item.name}`, onClick: () => void openNative(item) }, h(Icon, { name: 'app', size: 13 })),
           h('button', { className: 'rd-mini', type: 'button', disabled: snapshot.capabilities?.reveal === false || action !== null, title: t('reveal'), 'aria-label': `${t('reveal')} — ${item.name}`, onClick: () => void reveal(item) }, h(Icon, { name: 'folder', size: 13 })),
@@ -1804,12 +2025,12 @@ export function createDeliverablesPanel(React) {
               else void deleteItem(item)
             },
           },
-          deleting === item.path ? h('span', { className: 'rd-spinner sm', 'aria-hidden': 'true' }) : h(Icon, { name: 'trashCute', size: 17 }),
+          deleting === item.path ? h('span', { className: 'rd-spinner sm', 'aria-hidden': 'true' }) : h(Icon, { name: 'trashCute', size: 16 }),
         ),
       )
     }
 
-    const renderPreview = (item) => {
+    const renderPreviewSurfaceContent = (item, { inlineInspector = false } = {}) => {
       const hue = KIND_COLOR[item.kind] || KIND_COLOR.other
       const meta = [
         t(`kind.${item.kind}`),
@@ -1817,6 +2038,7 @@ export function createDeliverablesPanel(React) {
         ui.showTime ? relativeTime(item.mtime, nowTick, activeLang) : '',
       ].filter((part) => typeof part === 'string' && part.length > 0).join(' · ')
       const fileUrl = typeof transport.getFileUrl === 'function' ? transport.getFileUrl(item.path) : null
+      const isAttached = attachedPaths.has(item.path)
 
       let body
       if (fileUrl) {
@@ -1844,8 +2066,10 @@ export function createDeliverablesPanel(React) {
             h(
               'div',
               { className: 'rd-nopreview-actions' },
-              typeof transport.openInHost === 'function' ? h('button', { className: 'rd-btn', type: 'button', onClick: () => void openInHost(item) }, t('openInHost')) : null,
-              h('button', { className: 'rd-btn', type: 'button', onClick: () => void openNative(item) }, t('open')),
+              typeof transport.openInHost === 'function'
+                ? h(GlassButton, { variant: 'clear', size: 'sm', glassDisabled, onClick: () => void openInHost(item) }, t('openInHost'))
+                : null,
+              h(GlassButton, { variant: 'tinted', size: 'sm', glassDisabled, onClick: () => void openNative(item) }, t('open')),
             ),
           )
         } else if (previewState.data?.kind === 'image' && previewState.data?.dataUrl) {
@@ -1893,8 +2117,10 @@ export function createDeliverablesPanel(React) {
               h(
                 'div',
                 { className: 'rd-nopreview-actions' },
-                typeof transport.openInHost === 'function' ? h('button', { className: 'rd-btn', type: 'button', onClick: () => void openInHost(item) }, t('openInHost')) : null,
-                h('button', { className: 'rd-btn', type: 'button', onClick: () => void openNative(item) }, t('open')),
+                typeof transport.openInHost === 'function'
+                  ? h(GlassButton, { variant: 'clear', size: 'sm', glassDisabled, onClick: () => void openInHost(item) }, t('openInHost'))
+                  : null,
+                h(GlassButton, { variant: 'tinted', size: 'sm', glassDisabled, onClick: () => void openNative(item) }, t('open')),
               ),
             ),
           )
@@ -1910,56 +2136,109 @@ export function createDeliverablesPanel(React) {
           h(
             'div',
             { className: 'rd-nopreview-actions' },
-            typeof transport.openInHost === 'function' ? h('button', { className: 'rd-btn', type: 'button', onClick: () => void openInHost(item) }, t('openInHost')) : null,
-            h('button', { className: 'rd-btn', type: 'button', disabled: snapshot.capabilities?.open === false, onClick: () => void openNative(item) }, t('open')),
+            typeof transport.openInHost === 'function'
+              ? h(GlassButton, { variant: 'clear', size: 'sm', glassDisabled, onClick: () => void openInHost(item) }, t('openInHost'))
+              : null,
+            h(GlassButton, { variant: 'tinted', size: 'sm', glassDisabled, disabled: snapshot.capabilities?.open === false, onClick: () => void openNative(item) }, t('open')),
           ),
         )
       }
 
+      const hasAgentBar =
+        typeof transport.askAgent === 'function' ||
+        typeof transport.attachToChat === 'function' ||
+        typeof transport.openInHost === 'function'
+
       return h(
-        'div',
-        { className: 'rd-backdrop', onPointerDown: (event) => { if (event.target === event.currentTarget) setPreview(null) } },
+        React.Fragment,
+        null,
         h(
           'div',
-          { className: 'rd-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': item.name },
+          { className: 'rd-modal-head' },
+          h('span', { className: 'rd-modal-tile', style: { '--rd-hue': hue }, 'aria-hidden': 'true' }, KIND_CODE[item.kind] || 'FILE'),
+          h('span', { className: 'rd-modal-text' }, h('span', { className: 'rd-modal-name' }, item.name), h('span', { className: 'rd-modal-path', title: item.path }, item.path)),
           h(
-            'div',
-            { className: 'rd-modal-head' },
-            h('span', { className: 'rd-modal-tile', style: { '--rd-hue': hue }, 'aria-hidden': 'true' }, KIND_CODE[item.kind] || 'FILE'),
-            h('span', { className: 'rd-modal-text' }, h('span', { className: 'rd-modal-name' }, item.name), h('span', { className: 'rd-modal-path', title: item.path }, item.path)),
-            h(
-              'span',
-              { className: 'rd-modal-actions' },
+            'span',
+            { className: 'rd-modal-actions' },
+            fileUrl
+              ? h('button', { className: 'rd-mini', type: 'button', title: t('newTab'), 'aria-label': t('newTab'), onClick: () => window.open(fileUrl, '_blank', 'noopener,noreferrer') }, h(Icon, { name: 'external', size: 14 }))
+              : null,
+            h('button', { className: 'rd-mini', type: 'button', title: t('copyPath'), 'aria-label': t('copyPath'), onClick: () => void copyTextValue(item.path, 'copied') }, h(Icon, { name: 'copy', size: 14 })),
+            h('button', { className: 'rd-mini', type: 'button', disabled: snapshot.capabilities?.open === false, title: t('open'), 'aria-label': t('open'), onClick: () => void openNative(item) }, h(Icon, { name: 'app', size: 14 })),
+            h('button', { className: 'rd-mini', type: 'button', disabled: snapshot.capabilities?.reveal === false, title: t('reveal'), 'aria-label': t('reveal'), onClick: () => void reveal(item) }, h(Icon, { name: 'folder', size: 14 })),
+            !inlineInspector
+              ? h('button', { className: 'rd-mini', type: 'button', ref: (node) => { closeRef.current = node }, title: t('close'), 'aria-label': t('close'), onClick: () => setPreview(null) }, h(Icon, { name: 'close', size: 14 }))
+              : null,
+          ),
+        ),
+        hasAgentBar
+          ? h(
+              'div',
+              { className: 'rd-modal-agent-bar' },
               typeof transport.openInHost === 'function'
-                ? h('button', { className: 'rd-mini', type: 'button', title: t('openInHost'), 'aria-label': t('openInHost'), onClick: () => void openInHost(item) }, h(Icon, { name: 'pane', size: 14 }))
+                ? h(GlassButton, { variant: 'clear', size: 'xs', glassDisabled, icon: h(Icon, { name: 'pane', size: 12 }), onClick: () => void openInHost(item) }, t('openInHost'))
                 : null,
               typeof transport.attachToChat === 'function'
-                ? h('button', { className: 'rd-mini', type: 'button', title: t('attachToChat'), 'aria-label': t('attachToChat'), onClick: () => void handleAttachToChat(item) }, h(Icon, { name: 'attach', size: 14 }))
+                ? h(
+                    GlassButton,
+                    {
+                      variant: isAttached ? 'tinted' : 'clear',
+                      size: 'xs',
+                      glassDisabled,
+                      icon: h(Icon, { name: 'attach', size: 12 }),
+                      onClick: () => void toggleAttachToChat(item),
+                    },
+                    t('attachToChat'),
+                  )
                 : null,
-              fileUrl
-                ? h('button', { className: 'rd-mini', type: 'button', title: t('newTab'), 'aria-label': t('newTab'), onClick: () => window.open(fileUrl, '_blank', 'noopener,noreferrer') }, h(Icon, { name: 'external', size: 14 }))
+              typeof transport.askAgent === 'function'
+                ? [
+                    h(GlassButton, { key: 'sum', variant: 'clear', size: 'xs', glassDisabled, icon: h(Icon, { name: 'doc', size: 12 }), onClick: () => void handleAskAgent(item, 'summarize', 'current') }, t('ask.summarize')),
+                    h(GlassButton, { key: 'rev', variant: 'clear', size: 'xs', glassDisabled, icon: h(Icon, { name: 'eye', size: 12 }), onClick: () => void handleAskAgent(item, 'review', 'current') }, t('ask.review')),
+                    h(GlassButton, { key: 'new', variant: 'clear', size: 'xs', glassDisabled, icon: h(Icon, { name: 'newChat', size: 12 }), onClick: () => void handleAskAgent(item, 'inspect', 'new') }, t('ask.newChat')),
+                  ]
                 : null,
-              h('button', { className: 'rd-mini', type: 'button', title: t('copyPath'), 'aria-label': t('copyPath'), onClick: () => void copyTextValue(item.path, 'copied') }, h(Icon, { name: 'copy', size: 14 })),
-              h('button', { className: 'rd-mini', type: 'button', disabled: snapshot.capabilities?.open === false, title: t('open'), 'aria-label': t('open'), onClick: () => void openNative(item) }, h(Icon, { name: 'app', size: 14 })),
-              h('button', { className: 'rd-mini', type: 'button', disabled: snapshot.capabilities?.reveal === false, title: t('reveal'), 'aria-label': t('reveal'), onClick: () => void reveal(item) }, h(Icon, { name: 'folder', size: 14 })),
-              h('button', { className: 'rd-mini', type: 'button', ref: (node) => { closeRef.current = node }, title: t('close'), 'aria-label': t('close'), onClick: () => setPreview(null) }, h(Icon, { name: 'close', size: 14 })),
-            ),
-          ),
-          h('div', { className: 'rd-modal-body' }, body),
-          h(
-            'div',
-            { className: 'rd-foot', style: { borderTop: '1px solid var(--rd-line)' } },
-            h('span', { className: 'rd-foot-text' }, meta),
-            h('span', { className: 'rd-foot-text' }, (item.sessionTitle ? `${t('origin.present')}: ${item.sessionTitle}` : '') || item.rootLabel || ''),
-          ),
+            )
+          : null,
+        h('div', { className: 'rd-modal-body' }, body),
+        h(
+          'div',
+          { className: 'rd-foot' },
+          h('span', { className: 'rd-foot-text' }, meta),
+          h('span', { className: 'rd-foot-text' }, (item.sessionTitle ? `${t('origin.present')}: ${item.sessionTitle}` : '') || item.rootLabel || ''),
         ),
       )
     }
 
+    const renderPreviewModal = (item) =>
+      h(
+        'div',
+        { className: 'rd-backdrop', onPointerDown: (event) => { if (event.target === event.currentTarget) setPreview(null) } },
+        h(
+          GlassSurface,
+          {
+            variant: 'pane',
+            theme: resolvedTheme,
+            glassDisabled,
+            className: 'rd-modal',
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-label': item.name,
+          },
+          renderPreviewSurfaceContent(item, { inlineInspector: false }),
+        ),
+      )
+
     const rootProps = {
       className: 'rd-root',
       'data-layout': isFloating ? 'floating' : 'embedded',
-      ...(theme ? { 'data-theme': theme } : {}),
+      'data-theme': resolvedTheme,
+      ...(surfaceMode ? { 'data-surface': surfaceMode } : {}),
+      ...(hostName ? { 'data-host': hostName } : {}),
+      ...(isSplitWorkbench ? { 'data-workbench': 'split' } : {}),
+      ...(surfaceMode === 'inline' && Number.isFinite(maxInlineHeight)
+        ? { style: { '--rd-inline-max-h': `${Math.min(620, Math.max(260, maxInlineHeight))}px` } }
+        : {}),
       ref: rootRef,
     }
 
@@ -1970,10 +2249,12 @@ export function createDeliverablesPanel(React) {
         { ...rootProps, 'data-rd-root': 'collapsed' },
         h('style', { key: 'rd-style' }, PANEL_CSS),
         h(
-          'button',
+          GlassButton,
           {
+            variant: 'pill',
+            size: 'md',
+            glassDisabled,
             className: 'rd-pill',
-            type: 'button',
             'data-drag-pill': 'true',
             onClick: () => {
               if (suppressClickRef.current) {
@@ -1994,7 +2275,13 @@ export function createDeliverablesPanel(React) {
           h('span', { className: 'rd-pill-n' }, String(counts.all)),
           fresh ? h('span', { className: 'rd-fresh', 'aria-hidden': 'true' }) : null,
         ),
-        toast !== null ? h('div', { className: 'rd-toast', role: 'status', key: 'toast' }, toast) : null,
+        toast !== null
+          ? h(
+              'div',
+              { className: 'rd-toast-wrap', key: 'toast' },
+              h(GlassSurface, { variant: 'toast', theme: resolvedTheme, glassDisabled, className: 'rd-toast', role: 'status' }, toast),
+            )
+          : null,
       )
     }
 
@@ -2012,6 +2299,167 @@ export function createDeliverablesPanel(React) {
 
     const stats = snapshot.stats
 
+    const listPaneContent = h(
+      React.Fragment,
+      null,
+      h(
+        'div',
+        { className: 'rd-tools' },
+        h(GlassSearchInput, {
+          value: query,
+          onValueChange: setQuery,
+          placeholder: t('search'),
+          clearLabel: t('search.clear'),
+          'aria-label': t('search'),
+          glassDisabled,
+          start: h(Icon, { name: 'search', size: 13 }),
+        }),
+        h(
+          'div',
+          { className: 'rd-filter-top' },
+          h(GlassSegmentedTabs, {
+            role: 'radiogroup',
+            'aria-label': t('organizer.title'),
+            size: 'xs',
+            glassDisabled,
+            value: ui.filterMode,
+            onValueChange: switchFilterMode,
+            options: [
+              { value: 'categories', label: t('organizer.filterTypes') },
+              { value: 'directories', label: t('organizer.filterDirectories') },
+            ],
+          }),
+          h(
+            'button',
+            { type: 'button', className: 'rd-filter-edit', title: t('organizer.edit'), onClick: () => openOrganizer(ui.filterMode) },
+            h(Icon, { name: 'edit', size: 12 }),
+            t('organizer.edit'),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'rd-chips', role: 'group', 'aria-label': t('title') },
+          filters.map((filter) =>
+            h(
+              'button',
+              {
+                key: filter.key,
+                type: 'button',
+                className: 'rd-chip',
+                'aria-pressed': (ui.filterMode === 'directories' ? (directory || '') === filter.key : activeCategory?.key === filter.key) ? 'true' : 'false',
+                onClick: () => selectFilter(filter.key),
+              },
+              filter.label,
+              h('span', { className: 'rd-chip-n' }, String(filter.count)),
+            ),
+          ),
+        ),
+        attachedPaths.size > 0 && typeof transport.attachToChat === 'function'
+          ? h(
+              'div',
+              { className: 'rd-context-bar', role: 'status' },
+              h('span', { className: 'rd-context-bar-label' }, h(Icon, { name: 'attach', size: 12 }), t('attached.count', { n: attachedPaths.size })),
+              h('button', { type: 'button', className: 'rd-link', onClick: () => void clearAttached() }, t('attached.clear')),
+            )
+          : null,
+        h(
+          'div',
+          { className: 'rd-selection-slot' },
+          selectionMode
+            ? h(
+                'div',
+                { className: 'rd-select-bar', role: 'group', 'aria-label': t('select') },
+                h('strong', { role: 'status' }, t('select.count', { n: items.filter((item) => selected.has(item.path)).length })),
+                h('button', { type: 'button', className: 'rd-link', disabled: batchBusy, title: t('select.all'), onClick: () => setSelected(new Set(visible.map((item) => item.path))) }, t('select.allShort')),
+                h('button', { type: 'button', className: 'rd-icon', disabled: batchBusy, title: t('select.cancel'), onClick: cancelSelection }, h(Icon, { name: 'close', size: 13 })),
+                h(
+                  GlassButton,
+                  {
+                    variant: 'danger',
+                    size: 'xs',
+                    glassDisabled,
+                    disabled: batchBusy || !items.some((item) => selected.has(item.path)),
+                    onClick: (event) => {
+                      bubbleHearts(event.currentTarget)
+                      void deleteSelected()
+                    },
+                  },
+                  batchBusy ? h('span', { className: 'rd-spinner sm', 'aria-hidden': 'true' }) : t('select.trashShort'),
+                ),
+              )
+            : h(
+                'div',
+                { className: 'rd-select-toggle' },
+                h('span', { className: 'rd-select-hint' }, t('select.hint')),
+                h('button', { type: 'button', className: 'rd-link', disabled: batchBusy, onClick: () => setSelectionMode(true) }, t('select')),
+              ),
+        ),
+      ),
+      (snapshot.status === 'loading' || snapshot.status === 'idle') && items.length === 0
+        ? h('div', { className: 'rd-status', role: 'status' }, h('span', { className: 'rd-spinner', 'aria-hidden': 'true' }), h('span', null, t('loading')))
+        : snapshot.status === 'error'
+          ? h(
+              'div',
+              { className: 'rd-status', role: 'alert' },
+              h(Icon, { name: 'spark', size: 18 }),
+              h('span', null, t('error.title')),
+              h('span', { style: { opacity: 0.7 } }, snapshot.error || ''),
+              h(GlassButton, { variant: 'clear', size: 'sm', glassDisabled, onClick: () => void loadList(true) }, t('retry')),
+            )
+          : visible.length === 0
+            ? h(
+                'div',
+                { className: 'rd-empty' },
+                h('span', { className: 'rd-empty-icon', 'aria-hidden': 'true' }, h(Icon, { name: 'spark', size: 18 })),
+                h('span', { className: 'rd-empty-title' }, items.length === 0 ? t('empty.title') : t('empty.filtered')),
+                h('span', { className: 'rd-empty-hint' }, items.length === 0 ? t('empty.hint') : ''),
+                items.length === 0
+                  ? h(GlassButton, { variant: 'clear', size: 'sm', glassDisabled, onClick: () => openOrganizer('directories') }, t('organizer.addDirectory'))
+                  : null,
+              )
+            : h(
+                'div',
+                {
+                  className: 'rd-list',
+                  role: 'list',
+                  tabIndex: 0,
+                  ref: listRef,
+                  'data-select-mode': selectionMode,
+                  onScroll: (event) => {
+                    const node = event.currentTarget
+                    if (node.scrollHeight - node.scrollTop - node.clientHeight < 160) {
+                      setRowLimit((current) => Math.min(visible.length, current + ROW_BATCH))
+                    }
+                  },
+                },
+                rows,
+                rowLimit < visible.length
+                  ? h(
+                      'div',
+                      { className: 'rd-more' },
+                      h('span', null, t('more.count', { shown: rowLimit, total: visible.length })),
+                      h('button', { className: 'rd-link', type: 'button', onClick: () => setRowLimit((current) => current + ROW_BATCH) }, t('more')),
+                    )
+                  : null,
+              ),
+      h(
+        'footer',
+        { className: 'rd-foot' },
+        h(
+          'span',
+          { className: 'rd-foot-text' },
+          (snapshot.status === 'loading' || snapshot.status === 'idle') && items.length === 0
+            ? t('footer.loading')
+            : [
+                t('footer.count', { n: stats?.shown ?? items.length }),
+                stats !== null && stats.roots > 0 ? h('span', { className: 'rd-dot', key: 'd1' }) : null,
+                h('button', { type: 'button', key: 'roots', className: 'rd-root-link', title: t('organizer.edit'), onClick: () => openOrganizer('directories') }, t('footer.roots', { n: stats?.roots || 0 })),
+              ],
+        ),
+        h('span', { className: 'rd-foot-text' }, ui.showTime && snapshot.loadedAt > 0 ? t('footer.updated', { time: clockOf(snapshot.loadedAt) }) : ''),
+      ),
+    )
+
     return h(
       'div',
       { ...rootProps, 'data-rd-root': 'expanded' },
@@ -2019,254 +2467,135 @@ export function createDeliverablesPanel(React) {
       h(
         'section',
         { className: 'rd-panel', role: 'region', 'aria-label': t('title'), ref: panelRef },
+        h('div', { className: 'rd-ambient', 'aria-hidden': 'true' }),
         h(
-          'header',
-          {
-            className: 'rd-head',
-            title: isFloating ? t('dragHint') : undefined,
-            onPointerDown: onDragStart,
-            onPointerMove: onDragMove,
-            onPointerUp: onDragEnd,
-            onPointerCancel: onDragEnd,
-            onDoubleClick: (event) => {
-              if (isFloating && !dragExcluded(event.target, event.currentTarget)) resetPosition()
-            },
-          },
+          'div',
+          { className: 'rd-panel-body' },
           h(
-            'button',
+            'header',
             {
-              className: 'rd-mark rd-mark-button',
-              type: 'button',
-              ref: settingsButtonRef,
-              title: t('settings.open'),
-              'aria-label': t('settings.open'),
-              'aria-expanded': settingsOpen,
-              'aria-controls': 'rd-settings',
-              onClick: () => setSettingsOpen((open) => !open),
+              className: 'rd-head',
+              title: isFloating ? t('dragHint') : undefined,
+              onPointerDown: onDragStart,
+              onPointerMove: onDragMove,
+              onPointerUp: onDragEnd,
+              onPointerCancel: onDragEnd,
+              onDoubleClick: (event) => {
+                if (isFloating && !dragExcluded(event.target, event.currentTarget)) resetPosition()
+              },
             },
-            h(Character, { avatar: ui.avatar, size: 14 }),
-          ),
-          h(
-            'span',
-            { className: 'rd-heading' },
+            h(
+              'button',
+              {
+                className: 'rd-mark rd-mark-button',
+                type: 'button',
+                ref: settingsButtonRef,
+                title: t('settings.open'),
+                'aria-label': t('settings.open'),
+                'aria-expanded': settingsOpen,
+                'aria-controls': 'rd-settings',
+                onClick: () => setSettingsOpen((open) => !open),
+              },
+              h(Character, { avatar: ui.avatar, size: 15 }),
+            ),
             h(
               'span',
-              { className: 'rd-title' },
-              h('span', { className: 'rd-title-text' }, t('title')),
-              h('span', { className: 'rd-count' }, String(counts.all)),
-            ),
-            h('span', { className: 'rd-sub' }, t(stats?.presentPending ? 'scan.pending' : 'subtitle')),
-          ),
-          h(
-            'span',
-            { className: 'rd-head-actions' },
-            renderAmbientStatus(false),
-            h(
-              'button',
-              {
-                className: 'rd-icon rd-lang',
-                type: 'button',
-                title: t(activeLang === 'zh' ? 'settings.switchEnglish' : 'settings.switchChinese'),
-                onClick: () => changeLanguage(activeLang === 'zh' ? 'en' : 'zh'),
-              },
-              activeLang === 'zh' ? 'EN' : '中',
-            ),
-            typeof onLayoutChange === 'function'
-              ? h(
-                  'button',
-                  {
-                    className: 'rd-icon',
-                    type: 'button',
-                    title: t('layoutToggle'),
-                    onClick: () => onLayoutChange(isFloating ? 'embedded' : 'floating'),
-                  },
-                  h(Icon, { name: 'float', size: 13 }),
-                )
-              : null,
-            h(
-              'button',
-              {
-                className: 'rd-icon',
-                type: 'button',
-                title: t('refresh'),
-                'data-spinning': snapshot.refreshing ? 'true' : 'false',
-                onClick: () => void loadList(true),
-              },
-              h(Icon, { name: 'refresh', size: 14 }),
-            ),
-            isFloating
-              ? h(
-                  'button',
-                  {
-                    className: 'rd-icon',
-                    type: 'button',
-                    title: t('collapse'),
-                    onClick: toggleCollapsed,
-                  },
-                  h(Icon, { name: 'chevronDown', size: 15 }),
-                )
-              : null,
-          ),
-        ),
-        settingsOpen
-          ? renderSettings()
-          : h(
-              React.Fragment,
-              null,
+              { className: 'rd-heading' },
               h(
-                'div',
-                { className: 'rd-tools' },
-                h(
-                  'label',
-                  { className: 'rd-search' },
-                  h(Icon, { name: 'search', size: 13 }),
-                  h('input', {
-                    className: 'rd-input',
-                    type: 'search',
-                    value: query,
-                    placeholder: t('search'),
-                    'aria-label': t('search'),
-                    onChange: (event) => setQuery(event.target.value),
-                  }),
-                ),
-                h(
+                'span',
+                { className: 'rd-title' },
+                h('span', { className: 'rd-title-text' }, t('title')),
+                h('span', { className: 'rd-count' }, String(counts.all)),
+              ),
+              h('span', { className: 'rd-sub' }, t(stats?.presentPending ? 'scan.pending' : 'subtitle')),
+            ),
+            h(
+              'span',
+              { className: 'rd-head-actions' },
+              renderAmbientStatus(false),
+              h(
+                'button',
+                {
+                  className: 'rd-icon rd-lang',
+                  type: 'button',
+                  title: t(activeLang === 'zh' ? 'settings.switchEnglish' : 'settings.switchChinese'),
+                  onClick: () => changeLanguage(activeLang === 'zh' ? 'en' : 'zh'),
+                },
+                activeLang === 'zh' ? 'EN' : '中',
+              ),
+              typeof onLayoutChange === 'function'
+                ? h(
+                    'button',
+                    {
+                      className: 'rd-icon',
+                      type: 'button',
+                      title: t('layoutToggle'),
+                      onClick: () => onLayoutChange(isFloating ? 'embedded' : 'floating'),
+                    },
+                    h(Icon, { name: 'float', size: 13 }),
+                  )
+                : null,
+              h(
+                'button',
+                {
+                  className: 'rd-icon',
+                  type: 'button',
+                  title: t('refresh'),
+                  'data-spinning': snapshot.refreshing ? 'true' : 'false',
+                  onClick: () => void loadList(true),
+                },
+                h(Icon, { name: 'refresh', size: 14 }),
+              ),
+              isFloating
+                ? h(
+                    'button',
+                    {
+                      className: 'rd-icon',
+                      type: 'button',
+                      title: t('collapse'),
+                      onClick: toggleCollapsed,
+                    },
+                    h(Icon, { name: 'chevronDown', size: 15 }),
+                  )
+                : null,
+            ),
+          ),
+          settingsOpen
+            ? renderSettings()
+            : isSplitWorkbench
+              ? h(
                   'div',
-                  { className: 'rd-filter-top' },
+                  { className: 'rd-workbench-grid' },
+                  h('div', { className: 'rd-workbench-left' }, listPaneContent),
                   h(
                     'div',
-                    { className: 'rd-filter-modes', role: 'group', 'aria-label': t('organizer.title') },
-                    ['categories', 'directories'].map((mode) =>
-                      h(
-                        'button',
-                        { type: 'button', key: mode, 'aria-pressed': ui.filterMode === mode, onClick: () => switchFilterMode(mode) },
-                        t(mode === 'categories' ? 'organizer.filterTypes' : 'organizer.filterDirectories'),
-                      ),
-                    ),
-                  ),
-                  h(
-                    'button',
-                    { type: 'button', className: 'rd-filter-edit', title: t('organizer.edit'), onClick: () => openOrganizer(ui.filterMode) },
-                    h(Icon, { name: 'edit', size: 12 }),
-                    t('organizer.edit'),
-                  ),
-                ),
-                h(
-                  'div',
-                  { className: 'rd-chips', role: 'group', 'aria-label': t('title') },
-                  filters.map((filter) =>
+                    { className: 'rd-workbench-right', 'aria-label': t('workbench.inspector') },
                     h(
-                      'button',
-                      {
-                        key: filter.key,
-                        type: 'button',
-                        className: 'rd-chip',
-                        'aria-pressed': (ui.filterMode === 'directories' ? (directory || '') === filter.key : activeCategory?.key === filter.key) ? 'true' : 'false',
-                        onClick: () => selectFilter(filter.key),
-                      },
-                      filter.label,
-                      h('span', { className: 'rd-chip-n' }, String(filter.count)),
+                      GlassSurface,
+                      { variant: 'card', theme: resolvedTheme, glassDisabled, className: 'rd-inspector-surface' },
+                      preview !== null
+                        ? renderPreviewSurfaceContent(preview, { inlineInspector: true })
+                        : h(
+                            'div',
+                            { className: 'rd-inspector-empty' },
+                            h('span', { className: 'rd-inspector-orb', 'aria-hidden': 'true' }, h(Icon, { name: 'spark', size: 22 })),
+                            h('h3', { className: 'rd-inspector-title' }, t('workbench.selectPrompt')),
+                            h('p', { className: 'rd-inspector-hint' }, t('workbench.selectHint')),
+                          ),
                     ),
                   ),
-                ),
-                h(
-                  'div',
-                  { className: 'rd-selection-slot' },
-                  selectionMode
-                    ? h(
-                        'div',
-                        { className: 'rd-select-bar', role: 'group', 'aria-label': t('select') },
-                        h('strong', { role: 'status' }, t('select.count', { n: items.filter((item) => selected.has(item.path)).length })),
-                        h('button', { type: 'button', className: 'rd-link', disabled: batchBusy, title: t('select.all'), onClick: () => setSelected(new Set(visible.map((item) => item.path))) }, t('select.allShort')),
-                        h('button', { type: 'button', className: 'rd-icon', disabled: batchBusy, title: t('select.cancel'), onClick: cancelSelection }, h(Icon, { name: 'close', size: 13 })),
-                        h(
-                          'button',
-                          {
-                            type: 'button',
-                            className: 'rd-btn',
-                            disabled: batchBusy || !items.some((item) => selected.has(item.path)),
-                            onClick: (event) => {
-                              bubbleHearts(event.currentTarget)
-                              void deleteSelected()
-                            },
-                          },
-                          batchBusy ? h('span', { className: 'rd-spinner', 'aria-hidden': 'true' }) : t('select.trashShort'),
-                        ),
-                      )
-                    : h(
-                        'div',
-                        { className: 'rd-select-toggle' },
-                        h('span', { className: 'rd-select-hint' }, t('select.hint')),
-                        h('button', { type: 'button', className: 'rd-link', disabled: batchBusy, onClick: () => setSelectionMode(true) }, t('select')),
-                      ),
-                ),
-              ),
-              (snapshot.status === 'loading' || snapshot.status === 'idle') && items.length === 0
-                ? h('div', { className: 'rd-status', role: 'status' }, h('span', { className: 'rd-spinner', 'aria-hidden': 'true' }), h('span', null, t('loading')))
-                : snapshot.status === 'error'
-                  ? h(
-                      'div',
-                      { className: 'rd-status', role: 'alert' },
-                      h(Icon, { name: 'spark', size: 18 }),
-                      h('span', null, t('error.title')),
-                      h('span', { style: { opacity: 0.7 } }, snapshot.error || ''),
-                      h('button', { className: 'rd-link', type: 'button', onClick: () => void loadList(true) }, t('retry')),
-                    )
-                  : visible.length === 0
-                    ? h(
-                        'div',
-                        { className: 'rd-empty' },
-                        h('span', { className: 'rd-empty-icon', 'aria-hidden': 'true' }, h(Icon, { name: 'spark', size: 17 })),
-                        h('span', { className: 'rd-empty-title' }, items.length === 0 ? t('empty.title') : t('empty.filtered')),
-                        h('span', { className: 'rd-empty-hint' }, items.length === 0 ? t('empty.hint') : ''),
-                        items.length === 0
-                          ? h('button', { type: 'button', className: 'rd-btn', onClick: () => openOrganizer('directories') }, t('organizer.addDirectory'))
-                          : null,
-                      )
-                    : h(
-                        'div',
-                        {
-                          className: 'rd-list',
-                          role: 'list',
-                          tabIndex: 0,
-                          ref: listRef,
-                          'data-select-mode': selectionMode,
-                          onScroll: (event) => {
-                            const node = event.currentTarget
-                            if (node.scrollHeight - node.scrollTop - node.clientHeight < 160) {
-                              setRowLimit((current) => Math.min(visible.length, current + ROW_BATCH))
-                            }
-                          },
-                        },
-                        rows,
-                        rowLimit < visible.length
-                          ? h(
-                              'div',
-                              { className: 'rd-more' },
-                              h('span', null, t('more.count', { shown: rowLimit, total: visible.length })),
-                              h('button', { className: 'rd-link', type: 'button', onClick: () => setRowLimit((current) => current + ROW_BATCH) }, t('more')),
-                            )
-                          : null,
-                      ),
-              h(
-                'footer',
-                { className: 'rd-foot' },
-                h(
-                  'span',
-                  { className: 'rd-foot-text' },
-                  (snapshot.status === 'loading' || snapshot.status === 'idle') && items.length === 0
-                    ? t('footer.loading')
-                    : [
-                        t('footer.count', { n: stats?.shown ?? items.length }),
-                        stats !== null && stats.roots > 0 ? h('span', { className: 'rd-dot', key: 'd1' }) : null,
-                        h('button', { type: 'button', key: 'roots', className: 'rd-root-link', title: t('organizer.edit'), onClick: () => openOrganizer('directories') }, t('footer.roots', { n: stats?.roots || 0 })),
-                      ],
-                ),
-                h('span', { className: 'rd-foot-text' }, ui.showTime && snapshot.loadedAt > 0 ? t('footer.updated', { time: clockOf(snapshot.loadedAt) }) : ''),
-              ),
-            ),
+                )
+              : listPaneContent,
+        ),
       ),
-      toast !== null ? h('div', { className: 'rd-toast', role: 'status', key: 'toast' }, toast) : null,
-      preview !== null ? renderPreview(preview) : null,
+      toast !== null
+        ? h(
+            'div',
+            { className: 'rd-toast-wrap', key: 'toast' },
+            h(GlassSurface, { variant: 'toast', glassDisabled, className: 'rd-toast', role: 'status' }, toast),
+          )
+        : null,
+      preview !== null && !isSplitWorkbench ? renderPreviewModal(preview) : null,
       organizerTab !== null ? h(OrganizerEditorModal) : null,
       isFloating && preview === null && organizerTab === null
         ? h(

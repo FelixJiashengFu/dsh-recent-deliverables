@@ -31,7 +31,7 @@ function pngChunk(type, data) {
   return Buffer.concat([len, tag, data, crc])
 }
 
-/** Generate a clean 128x128 RGBA PNG icon matching the #D97757 terracotta motif. */
+/** Generate a clean 128x128 RGBA PNG icon matching the Apple Liquid Glass sapphire palette. */
 function makeIconPng(size = 128) {
   const rows = []
   const cx = size / 2
@@ -43,23 +43,30 @@ function makeIconPng(size = 128) {
       const off = 1 + x * 4
       const dx = Math.abs(x - cx)
       const dy = Math.abs(y - cy)
-      const inOuter = dx < 54 && dy < 54 && !(dx > 40 && dy > 40 && Math.hypot(dx - 40, dy - 40) > 14)
+      const inOuter = dx < 54 && dy < 54 && !(dx > 36 && dy > 36 && Math.hypot(dx - 36, dy - 36) > 18)
       if (!inOuter) continue
-      // Stacked card motif in terracotta (#D97757) on warm cream (#FCFBF9).
-      const inBackCard = x >= 26 && x <= 82 && y >= 30 && y <= 92
-      const inFrontBorder =
-        x >= 40 && x <= 102 && y >= 40 && y <= 98 &&
-        (x < 46 || x > 96 || y < 46 || y > 92)
-      const inLines =
-        (y >= 56 && y <= 61 && x >= 54 && x <= 88) ||
-        (y >= 68 && y <= 73 && x >= 54 && x <= 80) ||
-        (y >= 80 && y <= 85 && x >= 54 && x <= 72)
+      const t = (x + y) / (2 * size)
+      let r = Math.round(90 - t * 76)
+      let g = Math.round(200 - t * 120)
+      let b = Math.round(250 - t * 90)
+      let a = 255
 
-      let r = 252; let g = 251; let b = 249; let a = 255
-      if (inFrontBorder || inLines) {
-        r = 217; g = 119; b = 87; a = 255
-      } else if (inBackCard && !(x >= 40 && x <= 102 && y >= 40 && y <= 98)) {
-        r = 245; g = 222; b = 213; a = 255
+      const inBackCard = x >= 24 && x <= 82 && y >= 28 && y <= 92
+      const inFrontCard = x >= 38 && x <= 100 && y >= 38 && y <= 98
+      const inLines =
+        (y >= 54 && y <= 59 && x >= 52 && x <= 88) ||
+        (y >= 67 && y <= 72 && x >= 52 && x <= 80) ||
+        (y >= 80 && y <= 85 && x >= 52 && x <= 71)
+      const inSpark = Math.abs(x - 94) + Math.abs(y - 30) <= 9
+
+      if (inSpark) {
+        r = 255; g = 255; b = 255; a = 250
+      } else if (inLines) {
+        r = 16; g = 74; b = 158; a = 235
+      } else if (inFrontCard) {
+        r = 242; g = 248; b = 255; a = 245
+      } else if (inBackCard) {
+        r = 175; g = 218; b = 255; a = 215
       }
       row[off] = r; row[off + 1] = g; row[off + 2] = b; row[off + 3] = a
     }

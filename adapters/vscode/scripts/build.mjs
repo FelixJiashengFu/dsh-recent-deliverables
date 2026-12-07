@@ -35,10 +35,12 @@ await build({
   platform: 'browser',
   format: 'iife',
   target: ['es2020'],
+  jsx: 'automatic',
+  nodePaths: [join(EXT_DIR, 'node_modules')],
   define: { 'process.env.NODE_ENV': '"production"' },
 })
 
-const vsixOut = join(DIST_DIR, 'recent-deliverables-1.7.0.vsix')
+const vsixOut = join(DIST_DIR, 'recent-deliverables-1.8.0.vsix')
 execFileSync('npx.cmd', ['@vscode/vsce', 'package', '--no-dependencies', '--out', vsixOut], {
   cwd: EXT_DIR,
   stdio: 'inherit',

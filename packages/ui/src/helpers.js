@@ -110,7 +110,11 @@ export function selectionRange(paths, start, end, base) {
 }
 
 export function normalizeAvatar(value) {
-  if (value?.kind === 'emoji' && typeof value.value === 'string' && value.value.trim()) {
+  if (
+    (value?.kind === 'emoji' || value?.kind === 'preset') &&
+    typeof value.value === 'string' &&
+    value.value.trim()
+  ) {
     return { kind: 'emoji', value: value.value.trim().slice(0, 32) }
   }
   if (
@@ -153,6 +157,8 @@ export function normalizeUiState(value) {
     showClock: parsed.showClock === true,
     showWeather: parsed.showWeather === true,
     language: parsed.language === 'zh' || parsed.language === 'en' ? parsed.language : 'auto',
+    themeMode: parsed.themeMode === 'light' || parsed.themeMode === 'dark' ? parsed.themeMode : 'auto',
+    glassStyle: parsed.glassStyle === 'frosted' ? 'frosted' : 'liquid',
     avatar: normalizeAvatar(parsed.avatar),
   }
 }

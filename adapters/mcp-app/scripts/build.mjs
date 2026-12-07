@@ -19,6 +19,8 @@ const uiBundle = await build({
   platform: 'browser',
   format: 'iife',
   target: ['es2020'],
+  jsx: 'automatic',
+  nodePaths: [join(PKG_DIR, 'node_modules')],
   define: { 'process.env.NODE_ENV': '"production"' },
 })
 

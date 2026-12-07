@@ -1,7 +1,14 @@
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { recordActivity } from '../../../packages/core/src/activity-store.js'
-import { isPathInside } from '../../../packages/core/src/logic.js'
+import {
+  basenameOf,
+  collapseAntigravityBrainRoot,
+  isAntigravityInternalTempPath,
+  isJunkFileName,
+  isPathInside,
+  kindOfPath,
+} from '../../../packages/core/src/logic.js'
 
 function readStdin() {
   return new Promise((res) => {
@@ -36,7 +43,18 @@ function extractFilePaths(payload) {
   const candidates = []
   const args = payload?.toolCall?.args || payload?.tool_input || payload?.input || {}
   if (args && typeof args === 'object') {
-    for (const key of ['Path', 'TargetFile', 'file_path', 'path', 'OutputPath', 'outputPath', 'Destination']) {
+    for (const key of [
+      'Path',
+      'TargetFile',
+      'file_path',
+      'path',
+      'OutputPath',
+      'outputPath',
+      'output_path',
+      'Destination',
+      'filename',
+      'filePath',
+    ]) {
       if (typeof args[key] === 'string') candidates.push(args[key])
     }
     if (Array.isArray(args.files)) {
@@ -45,25 +63,46 @@ function extractFilePaths(payload) {
         else if (typeof f?.path === 'string') candidates.push(f.path)
       }
     }
+    if (Array.isArray(args.edits)) {
+      for (const edit of args.edits) {
+        if (typeof edit?.path === 'string') candidates.push(edit.path)
+      }
+    }
   }
   return [...new Set(candidates.map((c) => resolvePathCandidate(c, cwd)).filter(Boolean))]
 }
 
+function extractArtifactMeta(payload) {
+  const args = payload?.toolCall?.args || payload?.tool_input || payload?.input || {}
+  const artifactMeta = args && typeof args === 'object' ? args.ArtifactMetadata : null
+  const isExplicitArtifact = Boolean(artifactMeta && typeof artifactMeta === 'object')
+  const description =
+    typeof artifactMeta?.Summary === 'string'
+      ? artifactMeta.Summary.trim().replace(/\s+/g, ' ').slice(0, 220)
+      : ''
+  return { isExplicitArtifact, description }
+}
+
 function extractRoots(payload) {
   const roots = []
-  const pushRoot = (p, source) => {
+  const pushRoot = (p, source, explicitLabel = '') => {
     if (typeof p !== 'string' || !p.trim() || !isAbsolute(p.trim())) return
     const full = resolve(p.trim())
     // Do not auto-watch the entire user home or filesystem root.
     if (full === resolve(homedir()) || full === dirname(full)) return
-    roots.push({ path: full, source })
+    roots.push({ path: full, ...(explicitLabel ? { label: explicitLabel } : {}), source })
   }
   if (Array.isArray(payload?.workspacePaths)) {
     for (const p of payload.workspacePaths) pushRoot(p, 'antigravity-workspace')
   }
   pushRoot(payload?.cwd, 'hook-cwd')
   if (typeof payload?.artifactDirectoryPath === 'string') {
-    pushRoot(payload.artifactDirectoryPath, 'antigravity-artifacts')
+    const collapsed = collapseAntigravityBrainRoot(payload.artifactDirectoryPath)
+    if (collapsed) {
+      pushRoot(collapsed.path, 'antigravity-artifacts', collapsed.label)
+    } else {
+      pushRoot(payload.artifactDirectoryPath, 'antigravity-artifacts')
+    }
   }
   return roots
 }
@@ -81,15 +120,21 @@ async function main() {
   const activityFile = join(dataDir, 'activity.json')
   const roots = extractRoots(payload)
   const files = extractFilePaths(payload)
+  const { isExplicitArtifact, description } = extractArtifactMeta(payload)
   const sessionId = payload?.conversationId || payload?.session_id || ''
   const titleHint = typeof payload?.lastUserInput === 'string'
     ? payload.lastUserInput.trim().replace(/\s+/g, ' ').slice(0, 60)
     : ''
 
   const declared = files
-    .filter((p) => !isPathInside(dataDir, p))
+    .filter((p) => {
+      if (isPathInside(dataDir, p) || isAntigravityInternalTempPath(p)) return false
+      if (isJunkFileName(basenameOf(p))) return false
+      return isExplicitArtifact || kindOfPath(p) !== null
+    })
     .map((p) => ({
       path: p,
+      description,
       sessionId,
       sessionTitle: titleHint,
     }))

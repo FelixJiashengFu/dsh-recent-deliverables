@@ -1,7 +1,14 @@
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { basenameOf, isPathInside, withoutTrailingSeparators } from './logic.js'
+import {
+  basenameOf,
+  collapseAntigravityBrainRoot,
+  isAntigravityInternalTempPath,
+  isJunkFileName,
+  isPathInside,
+  withoutTrailingSeparators,
+} from './logic.js'
 
 const MAX_ROOTS = 64
 const MAX_DECLARED = 500
@@ -19,31 +26,43 @@ function emptyActivity() {
 
 function sanitizeActivity(raw) {
   if (!raw || typeof raw !== 'object') return emptyActivity()
-  const roots = []
-  const seenRoots = new Set()
+  const rootMap = new Map()
+  const keyOf = (p) => (process.platform === 'win32' ? p.toLowerCase() : p)
   for (const entry of Array.isArray(raw.roots) ? raw.roots : []) {
-    const path = normalizePath(entry?.path)
-    const key = process.platform === 'win32' ? path.toLowerCase() : path
-    if (!path || seenRoots.has(key)) continue
-    seenRoots.add(key)
-    roots.push({
+    const rawPath = normalizePath(entry?.path)
+    if (!rawPath) continue
+    const collapsed = collapseAntigravityBrainRoot(rawPath)
+    const path = collapsed ? normalizePath(collapsed.path) : rawPath
+    if (!path) continue
+    const key = keyOf(path)
+    const updatedAt = Number.isFinite(entry.updatedAt) ? entry.updatedAt : Date.now()
+    const prev = rootMap.get(key)
+    if (prev && (prev.updatedAt || 0) >= updatedAt) continue
+    rootMap.set(key, {
       path,
-      label: typeof entry.label === 'string' && entry.label.trim() ? entry.label.trim().slice(0, 80) : basenameOf(path),
-      source: typeof entry.source === 'string' ? entry.source.slice(0, 40) : 'hook',
-      updatedAt: Number.isFinite(entry.updatedAt) ? entry.updatedAt : Date.now(),
+      label: collapsed
+        ? collapsed.label
+        : (typeof entry.label === 'string' && entry.label.trim() ? entry.label.trim().slice(0, 80) : basenameOf(path)),
+      source: collapsed
+        ? 'antigravity-artifacts'
+        : (typeof entry.source === 'string' ? entry.source.slice(0, 40) : 'hook'),
+      updatedAt,
     })
   }
   const declared = []
   const seenFiles = new Set()
   for (const entry of Array.isArray(raw.declared) ? raw.declared : []) {
     const path = normalizePath(entry?.path)
-    const key = process.platform === 'win32' ? path.toLowerCase() : path
+    const key = keyOf(path)
     if (!path || seenFiles.has(key)) continue
+    const name = typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : basenameOf(path)
+    if (isJunkFileName(name) || isAntigravityInternalTempPath(path)) continue
     seenFiles.add(key)
     declared.push({
       path,
-      name: typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : basenameOf(path),
+      name,
       origin: 'present',
+      description: typeof entry.description === 'string' ? entry.description.trim().slice(0, 240) : '',
       sessionId: typeof entry.sessionId === 'string' ? entry.sessionId.slice(0, 128) : '',
       sessionTitle: typeof entry.sessionTitle === 'string' ? entry.sessionTitle.slice(0, 120) : '',
       presentedAt: Number.isSafeInteger(entry.presentedAt) ? entry.presentedAt : Date.now(),
@@ -52,7 +71,7 @@ function sanitizeActivity(raw) {
   }
   return {
     version: 1,
-    roots: roots.slice(0, MAX_ROOTS),
+    roots: [...rootMap.values()].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, MAX_ROOTS),
     declared: declared.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, MAX_DECLARED),
   }
 }
@@ -88,17 +107,24 @@ export async function recordActivity(file, event = {}) {
 
   for (const r of current.roots) rootMap.set(keyOf(r.path), r)
   for (const r of Array.isArray(event.roots) ? event.roots : []) {
-    const path = normalizePath(typeof r === 'string' ? r : r?.path)
+    const rawPath = normalizePath(typeof r === 'string' ? r : r?.path)
+    if (!rawPath) continue
+    const collapsed = collapseAntigravityBrainRoot(rawPath)
+    const path = collapsed ? normalizePath(collapsed.path) : rawPath
     if (!path) continue
     const key = keyOf(path)
     const prev = rootMap.get(key)
-    const label = typeof r === 'object' && typeof r.label === 'string' && r.label.trim()
-      ? r.label.trim().slice(0, 80)
-      : prev?.label || basenameOf(path)
+    const label = collapsed
+      ? collapsed.label
+      : (typeof r === 'object' && typeof r.label === 'string' && r.label.trim()
+          ? r.label.trim().slice(0, 80)
+          : prev?.label || basenameOf(path))
     rootMap.set(key, {
       path,
       label,
-      source: (typeof r === 'object' && typeof r.source === 'string' ? r.source : prev?.source) || 'hook',
+      source: collapsed
+        ? 'antigravity-artifacts'
+        : ((typeof r === 'object' && typeof r.source === 'string' ? r.source : prev?.source) || 'hook'),
       updatedAt: now,
     })
   }
@@ -108,15 +134,20 @@ export async function recordActivity(file, event = {}) {
   for (const d of Array.isArray(event.declared) ? event.declared : []) {
     const path = normalizePath(typeof d === 'string' ? d : d?.path)
     if (!path) continue
-    // Never record internal metadata files inside the plugin data dir itself.
-    if (isPathInside(dirname(file), path)) continue
+    // Never record internal metadata files inside the plugin data dir or Antigravity scratch/temp dirs.
+    if (isPathInside(dirname(file), path) || isAntigravityInternalTempPath(path)) continue
+    const obj = typeof d === 'object' && d ? d : {}
+    const name = typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : basenameOf(path)
+    if (isJunkFileName(name)) continue
     const key = keyOf(path)
     const prev = declaredMap.get(key)
-    const obj = typeof d === 'object' && d ? d : {}
     declaredMap.set(key, {
       path,
-      name: typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : basenameOf(path),
+      name,
       origin: 'present',
+      description: typeof obj.description === 'string' && obj.description.trim()
+        ? obj.description.trim().slice(0, 240)
+        : (prev?.description || ''),
       sessionId: typeof obj.sessionId === 'string' && obj.sessionId ? obj.sessionId.slice(0, 128) : (prev?.sessionId || ''),
       sessionTitle: typeof obj.sessionTitle === 'string' && obj.sessionTitle ? obj.sessionTitle.slice(0, 120) : (prev?.sessionTitle || ''),
       presentedAt: Number.isSafeInteger(obj.presentedAt) ? obj.presentedAt : (prev?.presentedAt || now),

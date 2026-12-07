@@ -8,7 +8,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { RESOURCE_MIME_TYPE, registerAppResource, registerAppTool } from '@modelcontextprotocol/ext-apps/server'
 import { createDeliverablesService } from '../../../packages/core/src/service.js'
-import { basenameOf } from '../../../packages/core/src/logic.js'
+import { basenameOf, isPathInside } from '../../../packages/core/src/logic.js'
 
 const APP_URI = 'ui://recent-deliverables/app.html'
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -88,7 +88,10 @@ function discoverDefaultRoots(host, cliDirs, autoRoots = true) {
     add(cwd, basenameOf(cwd))
   }
 
-  if (host === 'antigravity' || host === 'generic') {
+  if (host === 'antigravity') {
+    add(join(home, '.gemini', 'antigravity', 'scratch'), 'Antigravity Scratch')
+    add(join(home, '.gemini', 'antigravity', 'brain'), 'Antigravity Artifacts')
+  } else if (host === 'generic') {
     add(join(home, '.gemini', 'antigravity', 'scratch'), 'Antigravity Scratch')
   }
   if (host === 'claude') {
@@ -131,8 +134,11 @@ function errResult(err) {
   }
 }
 
-function summarizeListMarkdown(listed, { category, query, limit = 20 } = {}) {
+function summarizeListMarkdown(listed, { category, query, directory, limit = 20 } = {}) {
   let items = listed.items || []
+  if (directory) {
+    items = items.filter((i) => isPathInside(directory, i.path))
+  }
   if (category && category !== 'all') {
     if (category === 'present') items = items.filter((i) => i.origin === 'present')
     else items = items.filter((i) => i.kind === category)
@@ -173,7 +179,7 @@ const service = createDeliverablesService({
 
 const server = new McpServer({
   name: 'recent-deliverables',
-  version: '1.7.0',
+  version: '1.8.0',
 })
 
 registerAppResource(
@@ -213,10 +219,13 @@ registerAppTool(
   'open_recent_deliverables',
   {
     title: 'Recent Deliverables · 最近成品',
-    description: 'Open the interactive Recent Deliverables panel to browse, filter, preview, rename, organize, and safely trash generated files.',
+    description: 'Open the interactive Liquid Glass Recent Deliverables panel to browse, filter, preview, rename, organize, and safely trash generated files.',
     inputSchema: {
       category: z.string().optional().describe('Optional initial category filter (all, present, pdf, web, doc, sheet, slide, image, text, media, archive).'),
       query: z.string().optional().describe('Optional initial search query.'),
+      directory: z.string().optional().describe('Optional initial workspace/folder path to filter by.'),
+      mode: z.enum(['categories', 'directories']).optional().describe('Optional initial filter mode (categories or directories).'),
+      focusPath: z.string().optional().describe('Optional absolute file path to highlight/preview on open.'),
     },
     _meta: {
       ui: {
@@ -230,15 +239,18 @@ registerAppTool(
       },
     },
   },
-  async ({ category, query } = {}) => {
+  async ({ category, query, directory, mode, focusPath } = {}) => {
     try {
       const listed = await service.list()
-      const summary = summarizeListMarkdown(listed, { category, query, limit: 15 })
+      const summary = summarizeListMarkdown(listed, { category, query, directory, limit: 15 })
       return {
         content: [{ type: 'text', text: summary }],
         structuredContent: {
           initialFilter: category || '',
           initialQuery: query || '',
+          initialDirectory: directory || '',
+          initialMode: mode || '',
+          focusPath: focusPath || '',
           host: args.host,
           total: listed.items.length,
           roots: listed.stats?.roots ?? 0,
@@ -258,14 +270,18 @@ server.registerTool(
     inputSchema: {
       category: z.string().optional(),
       query: z.string().optional(),
+      directory: z.string().optional(),
       limit: z.number().int().min(1).max(200).optional(),
     },
   },
-  async ({ category, query, limit = 30 } = {}) => {
+  async ({ category, query, directory, limit = 30 } = {}) => {
     try {
       const listed = await service.list()
-      const text = summarizeListMarkdown(listed, { category, query, limit })
+      const text = summarizeListMarkdown(listed, { category, query, directory, limit })
       let filtered = listed.items
+      if (directory) {
+        filtered = filtered.filter((i) => isPathInside(directory, i.path))
+      }
       if (category && category !== 'all') {
         filtered = category === 'present'
           ? filtered.filter((i) => i.origin === 'present')
@@ -280,6 +296,30 @@ server.registerTool(
         total: filtered.length,
         roots: listed.stats?.roots ?? 0,
       }, text)
+    } catch (err) {
+      return errResult(err)
+    }
+  },
+)
+
+server.registerTool(
+  'present_deliverable',
+  {
+    title: 'Present Deliverable',
+    description: 'Explicitly register a finished deliverable file (PDF, report, webpage, image, etc.) so it stands out under Delivered in Recent Deliverables.',
+    inputSchema: {
+      path: z.string().describe('Absolute path to the generated deliverable file.'),
+      description: z.string().optional().describe('Short summary of what this deliverable contains.'),
+      title: z.string().optional().describe('Optional task or session label.'),
+    },
+  },
+  async ({ path, description, title } = {}) => {
+    try {
+      const res = await service.presentDeliverable({ path, description, sessionTitle: title })
+      return okResult(
+        res,
+        `Registered deliverable **${res.item.name}** (\`${res.item.path}\`) in Recent Deliverables.`,
+      )
     } catch (err) {
       return errResult(err)
     }

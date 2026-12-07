@@ -9,7 +9,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "write_file|edit_file|replace_file_content|multi_replace_file_content",
+        "matcher": "write_file|edit_file|replace_file_content|multi_replace_file_content|apply_edits|create_pdf|.*export.*|.*generate_image.*",
         "hooks": [
           {
             "type": "command",
@@ -17,6 +17,13 @@
             "timeout": 5
           }
         ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./dist/hook-tracker.mjs",
+        "timeout": 5
       }
     ]
   }

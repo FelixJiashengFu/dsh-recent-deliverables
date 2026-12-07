@@ -4,14 +4,21 @@ import { randomUUID } from 'node:crypto'
 
 const DEFAULT_PREFS = Object.freeze({
   filter: 'all',
+  filterMode: 'categories',
   organizerMode: 'category',
+  directory: null,
   language: 'auto',
+  showTime: true,
   showClock: true,
   showWeather: true,
-  avatar: { kind: 'preset', value: '🤖' },
+  themeMode: 'auto',
+  glassStyle: 'liquid',
+  avatar: { kind: 'default', value: '' },
 })
 
 const VALID_LANGUAGES = new Set(['auto', 'zh', 'en'])
+const VALID_THEME_MODES = new Set(['auto', 'light', 'dark'])
+const VALID_GLASS_STYLES = new Set(['liquid', 'frosted'])
 
 /**
  * Normalize UI preferences before persisting or returning them.
@@ -20,15 +27,30 @@ const VALID_LANGUAGES = new Set(['auto', 'zh', 'en'])
 export function normalizeUiPrefs(raw) {
   const src = raw && typeof raw === 'object' ? raw : {}
   const filter = typeof src.filter === 'string' && src.filter.length <= 96 ? src.filter : DEFAULT_PREFS.filter
-  const organizerMode = src.organizerMode === 'directory' ? 'directory' : 'category'
+  const filterMode =
+    src.filterMode === 'directories' || src.organizerMode === 'directory'
+      ? 'directories'
+      : 'categories'
+  const organizerMode = filterMode === 'directories' ? 'directory' : 'category'
+  const directory =
+    typeof src.directory === 'string' && src.directory.trim().length > 0
+      ? src.directory.trim().slice(0, 4096)
+      : null
   const language = VALID_LANGUAGES.has(src.language) ? src.language : 'auto'
+  const showTime = typeof src.showTime === 'boolean' ? src.showTime : DEFAULT_PREFS.showTime
   const showClock = typeof src.showClock === 'boolean' ? src.showClock : DEFAULT_PREFS.showClock
   const showWeather = typeof src.showWeather === 'boolean' ? src.showWeather : DEFAULT_PREFS.showWeather
+  const themeMode = VALID_THEME_MODES.has(src.themeMode) ? src.themeMode : DEFAULT_PREFS.themeMode
+  const glassStyle = VALID_GLASS_STYLES.has(src.glassStyle) ? src.glassStyle : DEFAULT_PREFS.glassStyle
 
   let avatar = DEFAULT_PREFS.avatar
   if (src.avatar && typeof src.avatar === 'object') {
-    if (src.avatar.kind === 'preset' && typeof src.avatar.value === 'string' && src.avatar.value.length <= 16) {
-      avatar = { kind: 'preset', value: src.avatar.value }
+    if (
+      (src.avatar.kind === 'emoji' || src.avatar.kind === 'preset') &&
+      typeof src.avatar.value === 'string' &&
+      src.avatar.value.trim().length > 0
+    ) {
+      avatar = { kind: 'emoji', value: src.avatar.value.trim().slice(0, 32) }
     } else if (
       src.avatar.kind === 'image' &&
       typeof src.avatar.value === 'string' &&
@@ -36,10 +58,24 @@ export function normalizeUiPrefs(raw) {
       src.avatar.value.length <= 3 * 1024 * 1024
     ) {
       avatar = { kind: 'image', value: src.avatar.value }
+    } else if (src.avatar.kind === 'default') {
+      avatar = { kind: 'default', value: '' }
     }
   }
 
-  return { filter, organizerMode, language, showClock, showWeather, avatar }
+  return {
+    filter,
+    filterMode,
+    organizerMode,
+    directory,
+    language,
+    showTime,
+    showClock,
+    showWeather,
+    themeMode,
+    glassStyle,
+    avatar,
+  }
 }
 
 /**

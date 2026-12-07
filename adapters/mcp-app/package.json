@@ -1,6 +1,6 @@
 {
   "name": "@recent-deliverables/mcp-app",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Universal MCP App (SEP-1865) server, single-file UI, and lifecycle hook tracker for Antigravity and Claude.",
   "type": "module",
   "dependencies": {

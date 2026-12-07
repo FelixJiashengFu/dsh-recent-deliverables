@@ -18,6 +18,8 @@ const bundle = await build({
   platform: 'browser',
   format: 'iife',
   target: ['es2020'],
+  jsx: 'automatic',
+  nodePaths: [join(DESKTOP_DIR, 'node_modules')],
   define: { 'process.env.NODE_ENV': '"production"' },
 })
 

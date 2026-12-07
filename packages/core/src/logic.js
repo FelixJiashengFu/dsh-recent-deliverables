@@ -39,6 +39,9 @@ export const SKIP_DIR_NAMES = new Set([
   '.svn',
 ])
 
+/** Subdirectories inside an Antigravity brain directory that hold scratch/transient files rather than deliverables. */
+export const ANTIGRAVITY_BRAIN_SKIP_DIRS = new Set(['scratch', 'tempmediaStorage', 'browser_sandbox'])
+
 /** Every kind the panel knows, in the order the filter row shows them. */
 export const KIND_ORDER = ['pdf', 'web', 'doc', 'sheet', 'slide', 'image', 'text', 'media', 'archive', 'other']
 
@@ -244,6 +247,40 @@ export function isPathInside(parent, candidate) {
     return lowerFull === lowerRoot || lowerFull.startsWith(`${lowerRoot}/`)
   }
   return full === root || full.startsWith(`${root}/`)
+}
+
+const ANTIGRAVITY_BRAIN_RE = /^(.*[/\\]\.gemini[/\\]antigravity(?:-(?:cli|ide))?[/\\]brain)(?:[/\\][^/\\]+)?$/i
+
+/** Collapse per-conversation Antigravity brain UUID paths into the single parent brain directory. */
+export function collapseAntigravityBrainRoot(path) {
+  if (typeof path !== 'string' || path.trim().length === 0) return null
+  const normalized = withoutTrailingSeparators(path.trim())
+  const match = ANTIGRAVITY_BRAIN_RE.exec(normalized)
+  if (!match) return null
+  return {
+    path: match[1],
+    label: 'Antigravity Artifacts',
+    isBrainRoot: true,
+  }
+}
+
+/** Whether a directory path is an Antigravity brain root (`.../.gemini/antigravity/brain`). */
+export function isAntigravityBrainDir(path) {
+  if (typeof path !== 'string' || path.trim().length === 0) return false
+  const normalized = withoutTrailingSeparators(path.trim()).replace(/\\/g, '/')
+  return /(?:^|\/)\.gemini\/antigravity(?:-(?:cli|ide))?\/brain$/i.test(normalized)
+}
+
+/** Whether a path resides inside an internal Antigravity/agent scratch or sandbox folder. */
+export function isAntigravityInternalTempPath(path) {
+  if (typeof path !== 'string' || path.trim().length === 0) return false
+  const normalized = path.replace(/\\/g, '/')
+  if (/\/\.gemini\/antigravity(?:-(?:cli|ide))?\/brain\/tempmediaStorage(?:\/|$)/i.test(normalized)) return true
+  if (/\/\.gemini\/antigravity(?:-(?:cli|ide))?\/brain\/[^/]+\/(?:scratch|browser_sandbox|\.system_generated|\.user_uploaded)(?:\/|$)/i.test(normalized)) {
+    return true
+  }
+  if (/\/AppData\/Local\/Temp\/claude(?:\/|$)/i.test(normalized) || /^\/tmp\/claude(?:\/|$)/i.test(normalized)) return true
+  return false
 }
 
 /** Sort an array of deliverable-ish records newest-first, then by name. */
