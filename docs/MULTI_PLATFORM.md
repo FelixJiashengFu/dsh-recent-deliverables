@@ -51,11 +51,11 @@ adapters/
 ### 3. Qoder（原生本地插件）与 VS Code / Cursor / Antigravity IDE / Trae
 - **Qoder 原生本地插件**：
   - 先构建 `mcp-app`，再运行：`node adapters/qoder-plugin/scripts/install-qoder.mjs`
-  - 会自动部署到 `~/.qoder/plugins/cache/local/recent-deliverables/1.7.0/` 并注册到 `installed_plugins_v2.json` 与 `settings.json`。
-- **IDE 扩展安装包（`.vsix`）**：`adapters/vscode/dist/recent-deliverables-1.7.0.vsix`
+  - 会自动部署到 `~/.qoder/plugins/cache/local/recent-deliverables/1.8.0/` 并注册到 `installed_plugins_v2.json` 与 `settings.json`。
+- **IDE 扩展安装包（`.vsix`）**：`adapters/vscode/dist/recent-deliverables-1.8.0.vsix`
 - **安装方式**：
   - 在 VS Code / Cursor / Antigravity IDE / Trae / Qoder IDE 的扩展面板点击 `...` → **Install from VSIX...**（从 VSIX 安装），选择上述 `.vsix` 文件；
-  - 或命令行执行：`code --install-extension adapters/vscode/dist/recent-deliverables-1.7.0.vsix`（Cursor / Trae 等对应替换为 `cursor` / `trae-cn`）。
+  - 或命令行执行：`code --install-extension adapters/vscode/dist/recent-deliverables-1.8.0.vsix`（Cursor / Trae 等对应替换为 `cursor` / `trae-cn`）。
 - **特性**：
   - 左侧活动栏 **最近成品** 图标常驻侧边栏；
   - 底部状态栏显示实时成品计数胶囊，点击快速呼出；

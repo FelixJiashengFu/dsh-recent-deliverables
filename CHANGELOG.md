@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.0 — 2026-12-06
+
+- Extract shared core (`packages/core`) and React workbench UI (`packages/ui`) to support **Antigravity**, **Claude Desktop / Cowork / Code** (`.mcpb` and CLI plugin), **Qoder**, **VS Code / Cursor / Antigravity IDE / Trae** (`.vsix`), **Standalone Desktop Companion**, and **DeepSeek Harness (DSH)**.
+- Redesign the UI with an **Apple Liquid Glass (WebGL2 + damped spring physics)** engine (`GlassLayer`, `GlassLens`, `GlassSwitch`, `GlassCheckbox`, `GlassSearchInput` with budding clear droplet, `GlassButton`, `GlassSurface`) and refreshed sapphire/cyan Liquid Glass icons. Add Light / Dark / Auto themes and Liquid / Frosted glass styles with full local preference persistence (`prefs-store`).
+- Deeply adapt for **Antigravity**: collapse session-scoped `brain/<uuid>` roots into a unified `Antigravity Artifacts` root, filter `scratch`/`tempmediaStorage`/dotfile noise, hot-invalidate list caches when `activity.json` changes, expand `hooks.json` (`apply_edits`, `create_pdf`, exports, image generation, and `Stop`), add the model-visible `present_deliverable` tool, expose `roots` and `directory`/`mode`/`focusPath` parameters, sync host theme and language, support multi-file chat attachments, AI `Summarize`/`Review`/`New chat` actions, and wide (`>= 780px`) Split Workbench previews.
+- Fix narrow-viewport preview modal horizontal overflow (`box-sizing: border-box`, `min-width: 0`, Flexbox backdrop centering, `<= 580px` wrap breakpoint) and verify WebGL2 rendering cleanly in Chromium across wide and narrow viewports.
+- Expand unit/integration test suites (`npm run test:all`) covering Antigravity brain collapsing, `prefs-store`, `present_deliverable`, MCP App stdio, VS Code extension webview RPC, and Standalone Desktop HTTP API, and sync updated `1.8.0` multi-platform documentation and showcase imagery.
+
 ## 1.7.0 — 2026-10-25
 
 - Reflow complete filenames, descriptions and metadata into the available width. Keep delivery badges horizontal and place row actions below the text, with unchanged selection geometry.
