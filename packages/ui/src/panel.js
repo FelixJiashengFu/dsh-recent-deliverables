@@ -2439,6 +2439,7 @@ export function createDeliverablesPanel(React) {
 
     const rootProps = {
       className: 'rd-root',
+      'data-window-drag-exclude': 'true',
       'data-layout': isFloating ? 'floating' : 'embedded',
       'data-theme': resolvedTheme,
       ...(surfaceMode ? { 'data-surface': surfaceMode } : {}),

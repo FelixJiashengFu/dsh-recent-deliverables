@@ -142,6 +142,7 @@ export const PANEL_CSS = `
 .rd-root[data-layout="embedded"] .rd-head{cursor:default}
 .rd-root[data-dragging="true"] .rd-head,.rd-root[data-dragging="true"] .rd-pill{cursor:grabbing}
 .rd-root[data-dragging="true"]{animation:none}
+.rd-root,.rd-root *{-webkit-app-region:no-drag}
 
 .rd-mark{
   flex:none;width:30px;height:30px;border-radius:10px;display:grid;place-items:center;
