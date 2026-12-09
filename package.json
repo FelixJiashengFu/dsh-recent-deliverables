@@ -1,6 +1,6 @@
 {
   "name": "dsh-recent-deliverables",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "Apple Liquid Glass workbench & recent deliverables panel for Antigravity, Claude, Qoder, VS Code/Cursor, Standalone Desktop, and DeepSeek Harness.",
   "type": "module",
   "exports": {
@@ -54,6 +54,7 @@
     "url": "https://github.com/FelixJiashengFu/dsh-recent-deliverables/issues"
   },
   "scripts": {
+    "build:dsh": "node scripts/build-dsh-client.mjs",
     "test": "node --test test/*.test.mjs packages/core/test/*.test.mjs adapters/desktop/test/*.test.mjs",
     "test:all": "node scripts/test-all.mjs",
     "build:all": "node scripts/build-all.mjs",
@@ -67,5 +68,8 @@
   },
   "dependencies": {
     "trash": "^9.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
   }
 }

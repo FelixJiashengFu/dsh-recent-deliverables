@@ -5,4 +5,5 @@ adapters/claude/claude-plugin/dist/
 adapters/vscode/LICENSE
 *.tgz
 *.bak-rd
+releases/
 .DS_Store

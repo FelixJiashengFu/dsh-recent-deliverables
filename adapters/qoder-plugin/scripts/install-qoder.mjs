@@ -12,7 +12,7 @@ const MCP_DIST = join(REPO_ROOT, 'adapters', 'mcp-app', 'dist')
 const ICON_PNG = join(REPO_ROOT, 'adapters', 'claude', 'icon.png')
 
 const QODER_HOME = join(homedir(), '.qoder')
-const INSTALL_PATH = join(QODER_HOME, 'plugins', 'cache', 'local', 'recent-deliverables', '1.8.0')
+const INSTALL_PATH = join(QODER_HOME, 'plugins', 'cache', 'local', 'recent-deliverables', '1.9.0')
 const DATA_PATH = join(QODER_HOME, 'plugins', 'data', 'recent-deliverables-local')
 const INSTALLED_JSON = join(QODER_HOME, 'plugins', 'installed_plugins_v2.json')
 const SETTINGS_JSON = join(QODER_HOME, 'settings.json')
@@ -61,7 +61,7 @@ await updateJsonFile(INSTALLED_JSON, (data) => {
     {
       scope: 'user',
       installPath: INSTALL_PATH,
-      version: '1.8.0',
+      version: '1.9.0',
       installedAt: nowIso,
       appRowId: 'local:plugin:recent-deliverables',
       displayName: 'Recent Deliverables · 最近成品',

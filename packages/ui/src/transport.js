@@ -6,8 +6,11 @@ const STORAGE_KEY = 'rd.recent-deliverables.v1'
  * Create an HTTP transport for DSH or the Standalone Desktop Companion.
  * @param {string} [baseUrl]
  * @param {string} [authToken]
+ * @param {{ storageKey?: string, legacyStorageKeys?: string[] }} [options]
  */
-export function createHttpTransport(baseUrl = '', authToken = '') {
+export function createHttpTransport(baseUrl = '', authToken = '', options = {}) {
+  const storageKey = typeof options?.storageKey === 'string' && options.storageKey ? options.storageKey : STORAGE_KEY
+  const legacyStorageKeys = Array.isArray(options?.legacyStorageKeys) ? options.legacyStorageKeys : []
   const prefix = baseUrl ? baseUrl.replace(/\/+$/, '') : ''
   const url = (path) => `${prefix}/${path.replace(/^\/+/, '')}`
   const headers = (extra = {}) => ({
@@ -15,7 +18,7 @@ export function createHttpTransport(baseUrl = '', authToken = '') {
     ...extra,
   })
 
-  async function requestJson(path, init = {}) {
+  async function requestResponse(path, init = {}) {
     const response = await fetch(url(path), {
       credentials: 'same-origin',
       cache: 'no-store',
@@ -35,7 +38,37 @@ export function createHttpTransport(baseUrl = '', authToken = '') {
       err.path = data?.path
       throw err
     }
+    return { response, data }
+  }
+
+  async function requestJson(path, init = {}) {
+    const { data } = await requestResponse(path, init)
     return data
+  }
+
+  function readLocalPrefs() {
+    try {
+      const currentRaw = window.localStorage.getItem(storageKey)
+      if (currentRaw) {
+        const parsed = JSON.parse(currentRaw)
+        if (parsed && typeof parsed === 'object') return parsed
+      }
+      for (const legacyKey of legacyStorageKeys) {
+        if (!legacyKey || legacyKey === storageKey) continue
+        const legacyRaw = window.localStorage.getItem(legacyKey)
+        if (!legacyRaw) continue
+        const parsed = JSON.parse(legacyRaw)
+        if (parsed && typeof parsed === 'object') {
+          try {
+            window.localStorage.setItem(storageKey, JSON.stringify(normalizeUiState(parsed)))
+          } catch {}
+          return parsed
+        }
+      }
+    } catch {
+      // Ignore storage access errors.
+    }
+    return null
   }
 
   return {
@@ -88,22 +121,35 @@ export function createHttpTransport(baseUrl = '', authToken = '') {
       }),
     getWeather: () => requestJson('api/recent-deliverables.weather'),
     async loadUiPrefs() {
+      const localRaw = readLocalPrefs()
       try {
-        const res = await requestJson('api/recent-deliverables.prefs')
-        return normalizeUiState(res)
-      } catch {
-        try {
-          return normalizeUiState(JSON.parse(window.localStorage.getItem(STORAGE_KEY)))
-        } catch {
-          return normalizeUiState(null)
+        const { response, data } = await requestResponse('api/recent-deliverables.prefs')
+        const initialized = response?.headers?.get?.('x-rd-prefs-initialized')
+        if (initialized === '0' && localRaw !== null) {
+          const migrated = normalizeUiState(localRaw)
+          try {
+            await requestJson('api/recent-deliverables.prefs', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify(migrated),
+            })
+          } catch {}
+          return migrated
         }
+        const merged = normalizeUiState({ ...(localRaw || {}), ...(data || {}) })
+        try {
+          window.localStorage.setItem(storageKey, JSON.stringify(merged))
+        } catch {}
+        return merged
+      } catch {
+        return normalizeUiState(localRaw)
       }
     },
     async saveUiPrefs(patch) {
       let localOk = false
       try {
-        const current = normalizeUiState(JSON.parse(window.localStorage.getItem(STORAGE_KEY)))
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...current, ...patch }))
+        const current = normalizeUiState(readLocalPrefs())
+        window.localStorage.setItem(storageKey, JSON.stringify({ ...current, ...patch }))
         localOk = true
       } catch {
         localOk = false

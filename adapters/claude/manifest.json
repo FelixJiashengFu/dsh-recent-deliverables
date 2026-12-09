@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "recent-deliverables",
   "display_name": "Recent Deliverables · 最近成品",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "Browse, preview, rename, organize, and safely trash recently generated deliverables in Claude Desktop & Cowork.",
   "long_description": "Adapts dsh-recent-deliverables as a standard MCP App (SEP-1865) bundle for Claude Desktop and Cowork. Supports automatic categories, custom capsule rules, inline preview, inline rename, recoverable OS recycle bin, and folder management.",
   "author": {

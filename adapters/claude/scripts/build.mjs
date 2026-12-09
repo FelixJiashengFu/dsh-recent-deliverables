@@ -114,5 +114,5 @@ const pyZip = [
   '      zf.write(full, rel)',
 ].join('\n')
 
-execFileSync('python', ['-c', pyZip], { stdio: 'inherit' })
+execFileSync(process.platform === 'win32' ? 'python' : 'python3', ['-c', pyZip], { stdio: 'inherit' })
 console.log(`Built Claude MCPB archive at ${MCPB_OUT}`)

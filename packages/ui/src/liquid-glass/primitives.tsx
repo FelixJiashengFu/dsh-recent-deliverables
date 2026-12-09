@@ -14,6 +14,7 @@ import React, {
   type ReactNode,
 } from 'react'
 import { GlassLayer, GlassSwap, type GlassMaterial, type GlassOptics } from './glass-layer'
+export { GlassLayer, type GlassOptics }
 import { GlassLens } from './glass-lens'
 import { drawTrack, roundRect, scaleOptics } from './controls/glass/draw'
 import { PRESS, pressedLens, saturate, sliderOptics, stepSpring, type Spring } from './controls/glass/physics'
@@ -40,9 +41,35 @@ export type GlassButtonProps = {
   swell?: boolean
   swap?: boolean
   glassDisabled?: boolean
+  theme?: 'light' | 'dark'
   optics?: GlassOptics
   className?: string
 } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children' | 'className'>
+
+function resolveButtonOptics(theme?: 'light' | 'dark', optics?: GlassOptics): GlassOptics | undefined {
+  if (!theme && !optics) return undefined
+  const themed: GlassOptics =
+    theme === 'dark'
+      ? {
+          tintColor: '#252834',
+          borderColor: '#ffffff',
+          borderAlpha: 0.24,
+          dark: { tintColor: '#252834', borderColor: '#ffffff', borderAlpha: 0.24 },
+        }
+      : theme === 'light'
+        ? {
+            tintColor: '#ffffff',
+            borderColor: '#000000',
+            borderAlpha: 0.08,
+            dark: { tintColor: '#ffffff', borderColor: '#000000', borderAlpha: 0.08 },
+          }
+        : {}
+  return {
+    ...themed,
+    ...optics,
+    ...(themed.dark || optics?.dark ? { dark: { ...themed.dark, ...optics?.dark } } : {}),
+  }
+}
 
 export const GlassButton = forwardRef<HTMLButtonElement, GlassButtonProps>(function GlassButton(
   {
@@ -58,6 +85,7 @@ export const GlassButton = forwardRef<HTMLButtonElement, GlassButtonProps>(funct
     swell = true,
     swap = true,
     glassDisabled = false,
+    theme,
     optics,
     className = '',
     type = 'button',
@@ -69,6 +97,7 @@ export const GlassButton = forwardRef<HTMLButtonElement, GlassButtonProps>(funct
     material ?? (variant === 'tinted' || variant === 'danger' ? 'tinted' : 'clear')
   const resolvedTint = tint ?? (resolvedMaterial === 'clear' ? (variant === 'pill' ? 0.72 : 0.62) : undefined)
   const resolvedBlur = blur ?? (resolvedMaterial === 'clear' ? 2.5 : 0)
+  const resolvedOptics = useMemo(() => resolveButtonOptics(theme, optics), [theme, optics])
 
   const iconNode = icon ? (swap ? <GlassSwap>{icon}</GlassSwap> : icon) : null
   const labelNode =
@@ -88,13 +117,14 @@ export const GlassButton = forwardRef<HTMLButtonElement, GlassButtonProps>(funct
       {...rest}
     >
       <GlassLayer
+        key={theme || 'auto'}
         material={resolvedMaterial}
         tint={resolvedTint}
         blur={resolvedBlur}
         pull={pull}
         swell={swell}
         disabled={glassDisabled}
-        optics={optics}
+        optics={resolvedOptics}
       />
       {iconPosition === 'start' && iconNode}
       {labelNode}
@@ -237,6 +267,7 @@ export type GlassSearchInputProps = {
   clearLabel?: string
   start?: ReactNode
   glassDisabled?: boolean
+  theme?: 'light' | 'dark'
   className?: string
   'aria-label'?: string
   onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void
@@ -249,12 +280,36 @@ export function GlassSearchInput({
   clearLabel = 'Clear',
   start,
   glassDisabled = false,
+  theme,
   className = '',
   'aria-label': ariaLabel,
   onKeyDown,
 }: GlassSearchInputProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const hasValue = value.length > 0
+  const searchOptics = useMemo<GlassOptics>(() => {
+    if (theme === 'dark') {
+      return {
+        ...SEARCH_OPTICS,
+        tintColor: '#252834',
+        borderColor: '#ffffff',
+        borderAlpha: 0.22,
+        outlineColor: '#000000',
+        outlineAlpha: 0.28,
+        dark: { tintColor: '#252834', tint: 0.70, borderColor: '#ffffff', borderAlpha: 0.22 },
+      }
+    }
+    if (theme === 'light') {
+      return {
+        ...SEARCH_OPTICS,
+        tintColor: '#ffffff',
+        borderColor: '#000000',
+        borderAlpha: 0.08,
+        dark: { tintColor: '#ffffff', tint: 0.74, borderColor: '#000000', borderAlpha: 0.08 },
+      }
+    }
+    return SEARCH_OPTICS
+  }, [theme])
 
   return (
     <div
@@ -267,14 +322,15 @@ export function GlassSearchInput({
       }}
     >
       <GlassLayer
+        key={theme || 'auto'}
         material="clear"
-        tint={0.74}
+        tint={theme === 'dark' ? 0.70 : 0.74}
         blur={3.5}
         swell={false}
         pull={false}
         droplet={hasValue ? 'apart' : 'merged'}
         disabled={glassDisabled}
-        optics={SEARCH_OPTICS}
+        optics={searchOptics}
       />
       {start && <span className="rd-gsearch-start" aria-hidden="true">{start}</span>}
       <input
@@ -784,17 +840,26 @@ export const GlassSurface = forwardRef<HTMLDivElement, GlassSurfaceProps>(functi
               borderAlpha: 0.08,
             }
           : {}
+    const explicitDark =
+      theme === 'light'
+        ? {
+            tintColor: '#ffffff',
+            tint: resolvedTint,
+            borderColor: '#000000',
+            borderAlpha: 0.08,
+          }
+        : {
+            ...base.dark,
+            tint: tint ?? base.dark?.tint,
+            ...optics?.dark,
+          }
     return {
       ...base,
       ...explicitTheme,
       ...optics,
-      dark: {
-        ...base.dark,
-        tint: tint ?? base.dark?.tint,
-        ...optics?.dark,
-      },
+      dark: explicitDark,
     }
-  }, [variant, theme, optics, tint])
+  }, [variant, theme, optics, tint, resolvedTint])
 
   return (
     <div
@@ -821,3 +886,40 @@ export const GlassSurface = forwardRef<HTMLDivElement, GlassSurfaceProps>(functi
     </div>
   )
 })
+
+export function getFloatingPanelOptics(theme: 'light' | 'dark'): GlassOptics {
+  if (theme === 'dark') {
+    return {
+      ...PANE_OPTICS,
+      saturation: 1.45,
+      tintColor: '#171a22',
+      borderColor: '#ffffff',
+      borderAlpha: 0.36,
+      borderWidth: 0.6,
+      frostMix: 0.86,
+      frostEdge: 1.15,
+      dark: {
+        tintColor: '#171a22',
+        tint: 0.56,
+        borderColor: '#ffffff',
+        borderAlpha: 0.36,
+      },
+    }
+  }
+  return {
+    ...PANE_OPTICS,
+    saturation: 1.45,
+    tintColor: '#f7f9ff',
+    borderColor: '#000000',
+    borderAlpha: 0.08,
+    borderWidth: 0.4,
+    frostMix: 0.88,
+    frostEdge: 1.15,
+    dark: {
+      tintColor: '#f7f9ff',
+      tint: 0.66,
+      borderColor: '#000000',
+      borderAlpha: 0.08,
+    },
+  }
+}

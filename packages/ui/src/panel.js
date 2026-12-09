@@ -34,10 +34,12 @@ import {
 import {
   GlassButton,
   GlassCheckbox,
+  GlassLayer,
   GlassSearchInput,
   GlassSegmentedTabs,
   GlassSurface,
   GlassSwitch,
+  getFloatingPanelOptics,
 } from './liquid-glass/primitives.tsx'
 
 const POLL_MS = 20000
@@ -46,6 +48,18 @@ const WEATHER_MS = 20 * 60 * 1000
 const ROW_BATCH = 100
 const TOAST_MS = 3200
 const FRESH_MS = 10 * 60 * 1000
+
+const PLATFORM_COLOR = {
+  weixin: '#07c160',
+  wecom: '#2f7bd8',
+  qq: '#12b7f5',
+  feishu: '#3370ff',
+  lark: '#00b6ad',
+  dingtalk: '#1677ff',
+  telegram: '#229ed9',
+  discord: '#5865f2',
+  slack: '#4a154b',
+}
 
 const ICON_PATHS = {
   spark: 'M12 3.4l1.9 4.7 4.7 1.9-4.7 1.9L12 16.6l-1.9-4.7L5.4 10l4.7-1.9L12 3.4z',
@@ -144,6 +158,7 @@ export function createDeliverablesPanel(React) {
     surfaceMode,
     maxInlineHeight,
     onLanguageChange,
+    translateOverride,
     initialFilter,
     initialQuery,
     initialDirectory,
@@ -202,6 +217,8 @@ export function createDeliverablesPanel(React) {
     const [weatherSnap, setWeatherSnap] = React.useState({ status: 'idle', data: null })
     const [nowTick, setNowTick] = React.useState(Date.now)
     const [position, setPosition] = React.useState(null)
+    const [forward, setForward] = React.useState(null)
+    const [removingForward, setRemovingForward] = React.useState(null)
 
     const rootRef = React.useRef(null)
     const panelRef = React.useRef(null)
@@ -210,6 +227,9 @@ export function createDeliverablesPanel(React) {
     const settingsButtonRef = React.useRef(null)
     const avatarFileRef = React.useRef(null)
     const renameRef = React.useRef(null)
+    const forwardTokenRef = React.useRef(0)
+    const followUpTimerRef = React.useRef(null)
+    const followUpCountRef = React.useRef(0)
     const pendingFocusRef = React.useRef(typeof focusPath === 'string' ? focusPath : '')
     const deletingRef = React.useRef(new Set())
     const removedTokensRef = React.useRef(new Map())
@@ -238,8 +258,24 @@ export function createDeliverablesPanel(React) {
         : ui.themeMode
     const glassDisabled = ui.glassStyle === 'frosted'
     const isSplitWorkbench = !isFloating && panelWidth >= 780 && surfaceMode !== 'inline'
+    const floatingPanelOptics = React.useMemo(() => getFloatingPanelOptics(resolvedTheme), [resolvedTheme])
 
-    const t = React.useCallback((key, params) => translate(activeLang, key, params), [activeLang])
+    const measureGlass = React.useCallback(() => {
+      try {
+        panelRef.current?.dispatchEvent?.(new Event('glass-measure'))
+      } catch {}
+    }, [])
+
+    const t = React.useCallback(
+      (key, params) => {
+        if (ui.language === 'auto' && typeof translateOverride === 'function') {
+          const overridden = translateOverride(key, params)
+          if (typeof overridden === 'string' && overridden.length > 0) return overridden
+        }
+        return translate(activeLang, key, params)
+      },
+      [activeLang, ui.language, translateOverride],
+    )
 
     const showToast = React.useCallback((message) => {
       setToast(message)
@@ -371,6 +407,22 @@ export function createDeliverablesPanel(React) {
             loadedAt: Date.now(),
             refreshing: false,
           }))
+          if (stats?.presentPending === true) {
+            if (followUpTimerRef.current === null && followUpCountRef.current < 8) {
+              const delay = followUpCountRef.current === 0 ? 1200 : Math.min(6000, 1200 * (followUpCountRef.current + 1))
+              followUpTimerRef.current = window.setTimeout(() => {
+                followUpTimerRef.current = null
+                followUpCountRef.current += 1
+                void loadList()
+              }, delay)
+            }
+          } else {
+            followUpCountRef.current = 0
+            if (followUpTimerRef.current !== null) {
+              window.clearTimeout(followUpTimerRef.current)
+              followUpTimerRef.current = null
+            }
+          }
         } catch (err) {
           setSnapshot((prev) => ({
             ...prev,
@@ -497,9 +549,27 @@ export function createDeliverablesPanel(React) {
         void transport.saveUiPrefs?.({ collapsed: true })
         setSettingsOpen(false)
         setOrganizerTab(null)
+        forwardTokenRef.current += 1
+        setForward(null)
+        setRemovingForward(null)
+      }
+      // Pointer events inside another iframe never reach this document; the
+      // window blur that follows a click into one is the only signal.
+      let frameTimer = null
+      const onFrameFocus = () => {
+        if (frameTimer !== null) window.clearTimeout(frameTimer)
+        frameTimer = window.setTimeout(() => {
+          const focused = document.activeElement
+          if (focused?.tagName === 'IFRAME' && !rootRef.current?.contains(focused)) onOutside({ target: focused })
+        }, 0)
       }
       document.addEventListener('pointerdown', onOutside, true)
-      return () => document.removeEventListener('pointerdown', onOutside, true)
+      window.addEventListener('blur', onFrameFocus)
+      return () => {
+        document.removeEventListener('pointerdown', onOutside, true)
+        window.removeEventListener('blur', onFrameFocus)
+        if (frameTimer !== null) window.clearTimeout(frameTimer)
+      }
     }, [isFloating, ui.collapsed, transport])
 
     React.useEffect(() => {
@@ -570,15 +640,34 @@ export function createDeliverablesPanel(React) {
       }
     }, [preview, isSplitWorkbench])
 
+    React.useEffect(() => {
+      if (forward === null) return undefined
+      const onKey = (event) => {
+        if (event.key !== 'Escape') return
+        event.stopPropagation()
+        forwardTokenRef.current += 1
+        setForward(null)
+        setRemovingForward(null)
+      }
+      window.addEventListener('keydown', onKey, true)
+      return () => window.removeEventListener('keydown', onKey, true)
+    }, [forward !== null])
+
     React.useEffect(
       () => () => {
         if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current)
+        if (followUpTimerRef.current !== null) window.clearTimeout(followUpTimerRef.current)
         sweepRef.current?.cleanup()
         resizeStateRef.current?.cleanup()
         for (const timer of heartTimersRef.current) window.clearTimeout(timer)
       },
       [],
     )
+
+    React.useEffect(() => {
+      if (!isFloating) return
+      measureGlass()
+    }, [isFloating, resolvedTheme, glassDisabled, ui.collapsed, settingsOpen, measureGlass])
 
     React.useLayoutEffect(() => {
       const node = rootRef.current
@@ -709,6 +798,7 @@ export function createDeliverablesPanel(React) {
         rootRef.current.style.top = `${next.top}px`
         rootRef.current.style.left = 'auto'
       }
+      measureGlass()
     }
 
     const onDragEnd = (event) => {
@@ -723,6 +813,7 @@ export function createDeliverablesPanel(React) {
       suppressClickRef.current = state.fromPill === true
       positionRef.current = state.next
       setPosition(state.next)
+      measureGlass()
       void transport.saveUiPrefs?.({ right: state.next.right, top: state.next.top })
     }
 
@@ -734,6 +825,7 @@ export function createDeliverablesPanel(React) {
         rootRef.current.style.right = ''
         rootRef.current.style.top = ''
       }
+      measureGlass()
     }
 
     const commitPanelRect = (rect) => {
@@ -749,6 +841,7 @@ export function createDeliverablesPanel(React) {
       }
       setUi((current) => ({ ...current, size }))
       setPosition(next)
+      measureGlass()
       void transport.saveUiPrefs?.({ size, right: next.right, top: next.top })
     }
 
@@ -756,6 +849,7 @@ export function createDeliverablesPanel(React) {
       sizeRef.current = null
       applyPanelSize(null)
       setUi((current) => ({ ...current, size: null }))
+      measureGlass()
       void transport.saveUiPrefs?.({ size: null })
     }
 
@@ -798,6 +892,7 @@ export function createDeliverablesPanel(React) {
         node.style.right = `${state.next.right}px`
         node.style.top = `${state.next.top}px`
         node.style.left = 'auto'
+        measureGlass()
       }
       const finish = (commit) => {
         if (resizeStateRef.current !== state) return
@@ -855,6 +950,9 @@ export function createDeliverablesPanel(React) {
       if (next) {
         setSettingsOpen(false)
         setOrganizerTab(null)
+        forwardTokenRef.current += 1
+        setForward(null)
+        setRemovingForward(null)
       } else {
         void loadList()
       }
@@ -949,6 +1047,97 @@ export function createDeliverablesPanel(React) {
       }
     }
 
+    const closeForward = () => {
+      forwardTokenRef.current += 1
+      setForward(null)
+      setRemovingForward(null)
+    }
+
+    const openForward = async (item) => {
+      if (typeof transport.listForwardTargets !== 'function') return
+      const token = forwardTokenRef.current + 1
+      forwardTokenRef.current = token
+      setRemovingForward(null)
+      setForward({ item, phase: 'loading', targets: [], active: null, error: null })
+      try {
+        const targets = await transport.listForwardTargets()
+        if (forwardTokenRef.current !== token) return
+        setForward({ item, phase: 'ready', targets, active: null, error: null })
+      } catch (err) {
+        if (forwardTokenRef.current !== token) return
+        setForward({
+          item,
+          phase: 'error',
+          targets: [],
+          active: null,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      }
+    }
+
+    const sendForward = async (target) => {
+      if (!forward || forward.active !== null || typeof transport.sendForward !== 'function') return
+      const item = forward.item
+      const token = forwardTokenRef.current
+      const title =
+        target.title && target.title.length > 0
+          ? `${t(`platform.${target.platform}`)} · ${target.title}`
+          : `${t(`platform.${target.platform}`)} · ${t(`kind.${target.kind}`)}`
+      setForward((prev) => (prev ? { ...prev, active: target.sessionId, error: null } : prev))
+      try {
+        await transport.sendForward(item, target, activeLang)
+        if (forwardTokenRef.current !== token) return
+        closeForward()
+        showToast(t('forward.queued', { title }))
+      } catch (err) {
+        if (forwardTokenRef.current !== token) return
+        setForward((prev) =>
+          prev
+            ? {
+                ...prev,
+                active: null,
+                error: err instanceof Error ? err.message : String(err),
+              }
+            : prev,
+        )
+      }
+    }
+
+    const removeForwardTarget = async (target) => {
+      if (!forward || forward.active !== null) return
+      if (removingForward && removingForward.sessionId === target.sessionId && removingForward.busy) return
+      if (!removingForward || removingForward.sessionId !== target.sessionId || !removingForward.confirmed) {
+        setRemovingForward({ sessionId: target.sessionId, confirmed: true, busy: false })
+        return
+      }
+      if (typeof transport.removeForwardTarget !== 'function') return
+      const token = forwardTokenRef.current
+      setRemovingForward({ sessionId: target.sessionId, confirmed: true, busy: true })
+      setForward((prev) => (prev ? { ...prev, error: null } : prev))
+      try {
+        await transport.removeForwardTarget(target.sessionId)
+        if (forwardTokenRef.current !== token) return
+        setRemovingForward(null)
+        setForward((prev) =>
+          prev
+            ? { ...prev, targets: prev.targets.filter((entry) => entry.sessionId !== target.sessionId), error: null }
+            : prev,
+        )
+        showToast(t('forward.removed'))
+      } catch (err) {
+        if (forwardTokenRef.current !== token) return
+        setRemovingForward(null)
+        setForward((prev) =>
+          prev
+            ? {
+                ...prev,
+                error: t('forward.removeFailed', { message: err instanceof Error ? err.message : String(err) }),
+              }
+            : prev,
+        )
+      }
+    }
+
     const bubbleHearts = (button) => {
       const root = rootRef.current
       if (!root || !button) return
@@ -982,6 +1171,7 @@ export function createDeliverablesPanel(React) {
           return { ...prev, items, stats: prev.stats ? { ...prev.stats, shown: items.length } : null }
         })
         if (preview?.path === item.path) setPreview(null)
+        if (forward?.item?.path === item.path) closeForward()
         showToast(t('delete.done'))
         void loadList()
       } catch (err) {
@@ -1043,6 +1233,7 @@ export function createDeliverablesPanel(React) {
           return next
         })
         if (preview?.path === edit.item.path) setPreview(body.item)
+        if (forward?.item?.path === edit.item.path) closeForward()
         if (renameRef.current === edit) cancelRename()
         showToast(t('rename.done'))
         void loadList()
@@ -1110,6 +1301,7 @@ export function createDeliverablesPanel(React) {
       } finally {
         setSelected((current) => new Set([...current].filter((path) => !successes.has(path))))
         if (successes.has(preview?.path)) setPreview(null)
+        if (forward?.item?.path && successes.has(forward.item.path)) closeForward()
         setBatchBusy(false)
         void loadList()
       }
@@ -1451,6 +1643,7 @@ export function createDeliverablesPanel(React) {
             'div',
             { className: 'rd-editor-navigation' },
             h(GlassSegmentedTabs, {
+              key: 'organizer-tabs-' + resolvedTheme,
               role: 'tablist',
               'aria-label': t('organizer.title'),
               size: 'sm',
@@ -1474,7 +1667,7 @@ export function createDeliverablesPanel(React) {
                     'div',
                     { className: 'rd-editor-loading', role: 'alert' },
                     error,
-                    h(GlassButton, { variant: 'clear', size: 'sm', glassDisabled, onClick: load }, t('retry')),
+                    h(GlassButton, { variant: 'clear', size: 'sm', theme: resolvedTheme, glassDisabled, onClick: load }, t('retry')),
                   )
                 : tab === 'categories'
                   ? h(
@@ -1683,7 +1876,7 @@ export function createDeliverablesPanel(React) {
                             onChange: (event) => setNewPath(event.target.value),
                             onKeyDown: (event) => { if (event.key === 'Enter') { event.preventDefault(); addPath() } },
                           }),
-                          h(GlassButton, { variant: 'clear', size: 'sm', glassDisabled, disabled: busy || !newPath.trim(), onClick: addPath }, t('organizer.add')),
+                          h(GlassButton, { variant: 'clear', size: 'sm', theme: resolvedTheme, glassDisabled, disabled: busy || !newPath.trim(), onClick: addPath }, t('organizer.add')),
                         ),
                       ),
                       h('p', { className: 'rd-editor-note' }, t('organizer.filesSafe')),
@@ -1695,12 +1888,13 @@ export function createDeliverablesPanel(React) {
             { className: 'rd-editor-footer' },
             h('span', { className: 'rd-editor-save-state', role: 'status' }, t(busy ? 'organizer.saving' : dirty ? 'organizer.unsaved' : 'organizer.autoHint')),
             h('button', { type: 'button', className: 'rd-link', disabled: busy || !data, onClick: () => { setDraft(blankOrganizer()); setNewPath(''); setError(null) } }, t('organizer.reset')),
-            h(GlassButton, { variant: 'clear', size: 'sm', glassDisabled, disabled: busy, onClick: () => setOrganizerTab(null) }, t('organizer.cancel')),
+            h(GlassButton, { variant: 'clear', size: 'sm', theme: resolvedTheme, glassDisabled, disabled: busy, onClick: () => setOrganizerTab(null) }, t('organizer.cancel')),
             h(
               GlassButton,
               {
                 variant: 'tinted',
                 size: 'sm',
+                theme: resolvedTheme,
                 glassDisabled,
                 disabled: phase !== 'ready' || !data,
                 icon: busy ? h('span', { className: 'rd-spinner sm' }) : h(Icon, { name: 'check', size: 13 }),
@@ -1728,6 +1922,7 @@ export function createDeliverablesPanel(React) {
           { className: 'rd-settings-card' },
           h('span', { className: 'rd-settings-label' }, t('settings.language')),
           h(GlassSegmentedTabs, {
+            key: 'settings.language-' + resolvedTheme,
             role: 'radiogroup',
             'aria-label': t('settings.language'),
             size: 'xs',
@@ -1743,6 +1938,7 @@ export function createDeliverablesPanel(React) {
           }),
           h('span', { className: 'rd-settings-label' }, t('settings.theme')),
           h(GlassSegmentedTabs, {
+            key: 'settings.theme-' + resolvedTheme,
             role: 'radiogroup',
             'aria-label': t('settings.theme'),
             size: 'xs',
@@ -1758,6 +1954,7 @@ export function createDeliverablesPanel(React) {
           }),
           h('span', { className: 'rd-settings-label' }, t('settings.glass')),
           h(GlassSegmentedTabs, {
+            key: 'settings.glass-' + resolvedTheme,
             role: 'radiogroup',
             'aria-label': t('settings.glass'),
             size: 'xs',
@@ -1815,6 +2012,12 @@ export function createDeliverablesPanel(React) {
           ),
           h('p', { className: 'rd-settings-hint' }, t('settings.weatherHint')),
           renderAmbientStatus(true),
+          h(
+            'div',
+            { className: 'rd-weather-sources' },
+            h('a', { href: 'https://open-meteo.com/', target: '_blank', rel: 'noopener noreferrer' }, 'Weather: Open-Meteo'),
+            h('a', { href: 'https://ipapi.co/', target: '_blank', rel: 'noopener noreferrer' }, 'Location: ipapi.co'),
+          ),
         ),
         isFloating
           ? h(
@@ -1822,7 +2025,7 @@ export function createDeliverablesPanel(React) {
               { className: 'rd-settings-card' },
               h('span', { className: 'rd-settings-label' }, t('resize.settings')),
               h('p', { className: 'rd-settings-hint' }, t('resize.settingsHint')),
-              h('div', { className: 'rd-settings-actions' }, h(GlassButton, { variant: 'clear', size: 'sm', glassDisabled, onClick: resetSize }, t('resize.reset'))),
+              h('div', { className: 'rd-settings-actions' }, h(GlassButton, { variant: 'clear', size: 'sm', theme: resolvedTheme, glassDisabled, onClick: resetSize }, t('resize.reset'))),
             )
           : null,
         h(
@@ -1856,6 +2059,7 @@ export function createDeliverablesPanel(React) {
               {
                 variant: 'clear',
                 size: 'sm',
+                theme: resolvedTheme,
                 glassDisabled,
                 disabled: avatarLoading,
                 onClick: () => avatarFileRef.current?.click(),
@@ -1991,6 +2195,9 @@ export function createDeliverablesPanel(React) {
         h(
           'span',
           { className: 'rd-actions' },
+          typeof transport.listForwardTargets === 'function'
+            ? h('button', { className: 'rd-mini', type: 'button', title: t('forward'), 'aria-label': `${t('forward')} — ${item.name}`, onClick: () => void openForward(item) }, h(Icon, { name: 'send', size: 13 }))
+            : null,
           typeof transport.openInHost === 'function'
             ? h('button', { className: 'rd-mini', type: 'button', disabled: action !== null, title: t('openInHost'), 'aria-label': `${t('openInHost')} — ${item.name}`, onClick: () => void openInHost(item) }, h(Icon, { name: 'pane', size: 13 }))
             : null,
@@ -2067,9 +2274,9 @@ export function createDeliverablesPanel(React) {
               'div',
               { className: 'rd-nopreview-actions' },
               typeof transport.openInHost === 'function'
-                ? h(GlassButton, { variant: 'clear', size: 'sm', glassDisabled, onClick: () => void openInHost(item) }, t('openInHost'))
+                ? h(GlassButton, { variant: 'clear', size: 'sm', theme: resolvedTheme, glassDisabled, onClick: () => void openInHost(item) }, t('openInHost'))
                 : null,
-              h(GlassButton, { variant: 'tinted', size: 'sm', glassDisabled, onClick: () => void openNative(item) }, t('open')),
+              h(GlassButton, { variant: 'tinted', size: 'sm', theme: resolvedTheme, glassDisabled, onClick: () => void openNative(item) }, t('open')),
             ),
           )
         } else if (previewState.data?.kind === 'image' && previewState.data?.dataUrl) {
@@ -2118,9 +2325,9 @@ export function createDeliverablesPanel(React) {
                 'div',
                 { className: 'rd-nopreview-actions' },
                 typeof transport.openInHost === 'function'
-                  ? h(GlassButton, { variant: 'clear', size: 'sm', glassDisabled, onClick: () => void openInHost(item) }, t('openInHost'))
+                  ? h(GlassButton, { variant: 'clear', size: 'sm', theme: resolvedTheme, glassDisabled, onClick: () => void openInHost(item) }, t('openInHost'))
                   : null,
-                h(GlassButton, { variant: 'tinted', size: 'sm', glassDisabled, onClick: () => void openNative(item) }, t('open')),
+                h(GlassButton, { variant: 'tinted', size: 'sm', theme: resolvedTheme, glassDisabled, onClick: () => void openNative(item) }, t('open')),
               ),
             ),
           )
@@ -2137,9 +2344,9 @@ export function createDeliverablesPanel(React) {
             'div',
             { className: 'rd-nopreview-actions' },
             typeof transport.openInHost === 'function'
-              ? h(GlassButton, { variant: 'clear', size: 'sm', glassDisabled, onClick: () => void openInHost(item) }, t('openInHost'))
+              ? h(GlassButton, { variant: 'clear', size: 'sm', theme: resolvedTheme, glassDisabled, onClick: () => void openInHost(item) }, t('openInHost'))
               : null,
-            h(GlassButton, { variant: 'tinted', size: 'sm', glassDisabled, disabled: snapshot.capabilities?.open === false, onClick: () => void openNative(item) }, t('open')),
+            h(GlassButton, { variant: 'tinted', size: 'sm', theme: resolvedTheme, glassDisabled, disabled: snapshot.capabilities?.open === false, onClick: () => void openNative(item) }, t('open')),
           ),
         )
       }
@@ -2176,7 +2383,7 @@ export function createDeliverablesPanel(React) {
               'div',
               { className: 'rd-modal-agent-bar' },
               typeof transport.openInHost === 'function'
-                ? h(GlassButton, { variant: 'clear', size: 'xs', glassDisabled, icon: h(Icon, { name: 'pane', size: 12 }), onClick: () => void openInHost(item) }, t('openInHost'))
+                ? h(GlassButton, { variant: 'clear', size: 'xs', theme: resolvedTheme, glassDisabled, icon: h(Icon, { name: 'pane', size: 12 }), onClick: () => void openInHost(item) }, t('openInHost'))
                 : null,
               typeof transport.attachToChat === 'function'
                 ? h(
@@ -2184,6 +2391,7 @@ export function createDeliverablesPanel(React) {
                     {
                       variant: isAttached ? 'tinted' : 'clear',
                       size: 'xs',
+                      theme: resolvedTheme,
                       glassDisabled,
                       icon: h(Icon, { name: 'attach', size: 12 }),
                       onClick: () => void toggleAttachToChat(item),
@@ -2193,9 +2401,9 @@ export function createDeliverablesPanel(React) {
                 : null,
               typeof transport.askAgent === 'function'
                 ? [
-                    h(GlassButton, { key: 'sum', variant: 'clear', size: 'xs', glassDisabled, icon: h(Icon, { name: 'doc', size: 12 }), onClick: () => void handleAskAgent(item, 'summarize', 'current') }, t('ask.summarize')),
-                    h(GlassButton, { key: 'rev', variant: 'clear', size: 'xs', glassDisabled, icon: h(Icon, { name: 'eye', size: 12 }), onClick: () => void handleAskAgent(item, 'review', 'current') }, t('ask.review')),
-                    h(GlassButton, { key: 'new', variant: 'clear', size: 'xs', glassDisabled, icon: h(Icon, { name: 'newChat', size: 12 }), onClick: () => void handleAskAgent(item, 'inspect', 'new') }, t('ask.newChat')),
+                    h(GlassButton, { key: 'sum', variant: 'clear', size: 'xs', theme: resolvedTheme, glassDisabled, icon: h(Icon, { name: 'doc', size: 12 }), onClick: () => void handleAskAgent(item, 'summarize', 'current') }, t('ask.summarize')),
+                    h(GlassButton, { key: 'rev', variant: 'clear', size: 'xs', theme: resolvedTheme, glassDisabled, icon: h(Icon, { name: 'eye', size: 12 }), onClick: () => void handleAskAgent(item, 'review', 'current') }, t('ask.review')),
+                    h(GlassButton, { key: 'new', variant: 'clear', size: 'xs', theme: resolvedTheme, glassDisabled, icon: h(Icon, { name: 'newChat', size: 12 }), onClick: () => void handleAskAgent(item, 'inspect', 'new') }, t('ask.newChat')),
                   ]
                 : null,
             )
@@ -2253,6 +2461,8 @@ export function createDeliverablesPanel(React) {
           {
             variant: 'pill',
             size: 'md',
+            pull: false,
+            theme: resolvedTheme,
             glassDisabled,
             className: 'rd-pill',
             'data-drag-pill': 'true',
@@ -2311,6 +2521,7 @@ export function createDeliverablesPanel(React) {
           placeholder: t('search'),
           clearLabel: t('search.clear'),
           'aria-label': t('search'),
+          theme: resolvedTheme,
           glassDisabled,
           start: h(Icon, { name: 'search', size: 13 }),
         }),
@@ -2318,6 +2529,7 @@ export function createDeliverablesPanel(React) {
           'div',
           { className: 'rd-filter-top' },
           h(GlassSegmentedTabs, {
+            key: `filter-mode-${resolvedTheme}`,
             role: 'radiogroup',
             'aria-label': t('organizer.title'),
             size: 'xs',
@@ -2377,6 +2589,7 @@ export function createDeliverablesPanel(React) {
                   {
                     variant: 'danger',
                     size: 'xs',
+                    theme: resolvedTheme,
                     glassDisabled,
                     disabled: batchBusy || !items.some((item) => selected.has(item.path)),
                     onClick: (event) => {
@@ -2404,7 +2617,7 @@ export function createDeliverablesPanel(React) {
               h(Icon, { name: 'spark', size: 18 }),
               h('span', null, t('error.title')),
               h('span', { style: { opacity: 0.7 } }, snapshot.error || ''),
-              h(GlassButton, { variant: 'clear', size: 'sm', glassDisabled, onClick: () => void loadList(true) }, t('retry')),
+              h(GlassButton, { variant: 'clear', size: 'sm', theme: resolvedTheme, glassDisabled, onClick: () => void loadList(true) }, t('retry')),
             )
           : visible.length === 0
             ? h(
@@ -2414,7 +2627,7 @@ export function createDeliverablesPanel(React) {
                 h('span', { className: 'rd-empty-title' }, items.length === 0 ? t('empty.title') : t('empty.filtered')),
                 h('span', { className: 'rd-empty-hint' }, items.length === 0 ? t('empty.hint') : ''),
                 items.length === 0
-                  ? h(GlassButton, { variant: 'clear', size: 'sm', glassDisabled, onClick: () => openOrganizer('directories') }, t('organizer.addDirectory'))
+                  ? h(GlassButton, { variant: 'clear', size: 'sm', theme: resolvedTheme, glassDisabled, onClick: () => openOrganizer('directories') }, t('organizer.addDirectory'))
                   : null,
               )
             : h(
@@ -2460,139 +2673,268 @@ export function createDeliverablesPanel(React) {
       ),
     )
 
+    const renderForwardSheet = () => {
+      if (forward === null) return null
+      const item = forward.item
+      const rows = forward.targets.map((target) => {
+        const busy = forward.active === target.sessionId
+        const stale = target.accountState === 'missing' || target.accountState === 'offline'
+        const armed = removingForward !== null && removingForward.sessionId === target.sessionId && removingForward.confirmed === true
+        const hue =
+          target.accountState === 'missing'
+            ? 'var(--rd-danger)'
+            : target.accountState === 'offline'
+              ? '#b26a00'
+              : PLATFORM_COLOR[target.platform] || KIND_COLOR.other
+        const meta = [
+          t(`platform.${target.platform}`),
+          t(`kind.${target.kind}`),
+          ui.showTime ? relativeTime(target.updatedAt, nowTick, activeLang) : '',
+        ].filter(Boolean)
+        if (target.accountState === 'missing') meta.push(t('forward.missingTag'))
+        else if (target.accountState === 'offline') meta.push(t('forward.offlineTag'))
+        return h(
+          'button',
+          {
+            key: target.sessionId,
+            type: 'button',
+            className: 'rd-target',
+            'data-state': target.accountState,
+            disabled: forward.active !== null || (removingForward !== null && removingForward.busy === true),
+            onClick: () => (stale ? void removeForwardTarget(target) : void sendForward(target)),
+          },
+          h('span', { className: 'rd-dot-lg', style: { '--rd-hue': hue }, 'aria-hidden': 'true' }),
+          h(
+            'span',
+            { className: 'rd-target-text' },
+            h('span', { className: 'rd-target-title' }, target.title || t(`platform.${target.platform}`)),
+            h('span', { className: 'rd-target-meta' }, meta.join(' · ')),
+            armed ? h('span', { className: 'rd-target-arm' }, t('forward.removeConfirm')) : null,
+          ),
+          busy
+            ? h('span', { className: 'rd-spinner sm', 'aria-hidden': 'true' })
+            : stale
+              ? h(Icon, { name: 'close', size: 12 })
+              : h(Icon, { name: 'send', size: 12 }),
+        )
+      })
+      return h(
+        'div',
+        { className: 'rd-sheet', role: 'group', 'aria-label': t('forward.title') },
+        h(
+          'div',
+          { className: 'rd-sheet-head' },
+          h(
+            'button',
+            { className: 'rd-icon', type: 'button', title: t('close'), 'aria-label': t('close'), onClick: closeForward },
+            h(Icon, { name: 'chevronDown', size: 15, className: 'rd-flip' }),
+          ),
+          h(
+            'span',
+            { className: 'rd-sheet-title' },
+            h('span', { className: 'rd-sheet-title-text' }, t('forward.title')),
+            h('span', { className: 'rd-sheet-file', title: item.path }, item.name),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'rd-sheet-body' },
+          forward.phase === 'loading'
+            ? h('div', { className: 'rd-status', role: 'status' }, h('span', { className: 'rd-spinner', 'aria-hidden': 'true' }), h('span', null, t('forward.loading')))
+            : forward.phase === 'error'
+              ? h(
+                  'div',
+                  { className: 'rd-status', role: 'alert' },
+                  h(Icon, { name: 'send', size: 18 }),
+                  h('span', null, t('forward.error')),
+                  h('span', { className: 'rd-error-detail' }, forward.error || ''),
+                  h(GlassButton, { variant: 'clear', size: 'sm', theme: resolvedTheme, glassDisabled, onClick: () => void openForward(item) }, t('forward.retry')),
+                )
+              : forward.targets.length === 0
+                ? h(
+                    'div',
+                    { className: 'rd-empty' },
+                    h('span', { className: 'rd-empty-icon', 'aria-hidden': 'true' }, h(Icon, { name: 'send', size: 17 })),
+                    h('span', { className: 'rd-empty-hint' }, t('forward.empty')),
+                  )
+                : h('div', { className: 'rd-targets' }, rows),
+          forward.phase === 'ready' && forward.targets.length > 0
+            ? h(
+                'div',
+                { className: 'rd-sheet-notes' },
+                h('p', { className: 'rd-sheet-hint' }, t('forward.hint')),
+                h('p', { className: 'rd-sheet-hint' }, t('forward.addHint')),
+              )
+            : null,
+          forward.phase === 'ready' && forward.error !== null
+            ? h('p', { className: 'rd-sheet-error', role: 'alert' }, forward.error)
+            : null,
+        ),
+        h(
+          'div',
+          { className: 'rd-sheet-foot' },
+          h('button', { className: 'rd-link', type: 'button', onClick: () => void copyTextValue(item.path, 'copied') }, t('forward.copy')),
+        ),
+      )
+    }
+
     return h(
       'div',
       { ...rootProps, 'data-rd-root': 'expanded' },
       h('style', { key: 'rd-style' }, PANEL_CSS),
       h(
         'section',
-        { className: 'rd-panel', role: 'region', 'aria-label': t('title'), ref: panelRef },
-        h('div', { className: 'rd-ambient', 'aria-hidden': 'true' }),
+        {
+          className: 'rd-panel',
+          role: 'region',
+          'aria-label': t('title'),
+          ref: panelRef,
+          ...(isFloating ? { 'data-glass-host': '' } : {}),
+        },
+        isFloating
+          ? h(GlassLayer, {
+              key: `panel-${resolvedTheme}`,
+              material: 'clear',
+              tint: resolvedTheme === 'dark' ? 0.56 : 0.66,
+              blur: 12,
+              swell: false,
+              pull: false,
+              disabled: glassDisabled,
+              optics: floatingPanelOptics,
+            })
+          : null,
+        isFloating ? h('span', { 'aria-hidden': 'true', className: 'rd-panel-shadow' }) : null,
         h(
           'div',
-          { className: 'rd-panel-body' },
+          { className: 'rd-panel-shell' },
+          h('div', { className: 'rd-ambient', 'aria-hidden': 'true' }),
           h(
-            'header',
-            {
-              className: 'rd-head',
-              title: isFloating ? t('dragHint') : undefined,
-              onPointerDown: onDragStart,
-              onPointerMove: onDragMove,
-              onPointerUp: onDragEnd,
-              onPointerCancel: onDragEnd,
-              onDoubleClick: (event) => {
-                if (isFloating && !dragExcluded(event.target, event.currentTarget)) resetPosition()
-              },
-            },
+            'div',
+            { className: 'rd-panel-body' },
             h(
-              'button',
+              'header',
               {
-                className: 'rd-mark rd-mark-button',
-                type: 'button',
-                ref: settingsButtonRef,
-                title: t('settings.open'),
-                'aria-label': t('settings.open'),
-                'aria-expanded': settingsOpen,
-                'aria-controls': 'rd-settings',
-                onClick: () => setSettingsOpen((open) => !open),
+                className: 'rd-head',
+                title: isFloating ? t('dragHint') : undefined,
+                onPointerDown: onDragStart,
+                onPointerMove: onDragMove,
+                onPointerUp: onDragEnd,
+                onPointerCancel: onDragEnd,
+                onDoubleClick: (event) => {
+                  if (isFloating && !dragExcluded(event.target, event.currentTarget)) resetPosition()
+                },
               },
-              h(Character, { avatar: ui.avatar, size: 15 }),
-            ),
-            h(
-              'span',
-              { className: 'rd-heading' },
+              h(
+                'button',
+                {
+                  className: 'rd-mark rd-mark-button',
+                  type: 'button',
+                  ref: settingsButtonRef,
+                  title: t('settings.open'),
+                  'aria-label': t('settings.open'),
+                  'aria-expanded': settingsOpen,
+                  'aria-controls': 'rd-settings',
+                  onClick: () => setSettingsOpen((open) => !open),
+                },
+                h(Character, { avatar: ui.avatar, size: 15 }),
+              ),
               h(
                 'span',
-                { className: 'rd-title' },
-                h('span', { className: 'rd-title-text' }, t('title')),
-                h('span', { className: 'rd-count' }, String(counts.all)),
+                { className: 'rd-heading' },
+                h(
+                  'span',
+                  { className: 'rd-title' },
+                  h('span', { className: 'rd-title-text' }, t('title')),
+                  h('span', { className: 'rd-count' }, String(counts.all)),
+                ),
+                h('span', { className: 'rd-sub' }, t(stats?.presentPending ? 'scan.pending' : 'subtitle')),
               ),
-              h('span', { className: 'rd-sub' }, t(stats?.presentPending ? 'scan.pending' : 'subtitle')),
-            ),
-            h(
-              'span',
-              { className: 'rd-head-actions' },
-              renderAmbientStatus(false),
               h(
-                'button',
-                {
-                  className: 'rd-icon rd-lang',
-                  type: 'button',
-                  title: t(activeLang === 'zh' ? 'settings.switchEnglish' : 'settings.switchChinese'),
-                  onClick: () => changeLanguage(activeLang === 'zh' ? 'en' : 'zh'),
-                },
-                activeLang === 'zh' ? 'EN' : '中',
+                'span',
+                { className: 'rd-head-actions' },
+                renderAmbientStatus(false),
+                h(
+                  'button',
+                  {
+                    className: 'rd-icon rd-lang',
+                    type: 'button',
+                    title: t(activeLang === 'zh' ? 'settings.switchEnglish' : 'settings.switchChinese'),
+                    onClick: () => changeLanguage(activeLang === 'zh' ? 'en' : 'zh'),
+                  },
+                  activeLang === 'zh' ? 'EN' : '中',
+                ),
+                typeof onLayoutChange === 'function'
+                  ? h(
+                      'button',
+                      {
+                        className: 'rd-icon',
+                        type: 'button',
+                        title: t('layoutToggle'),
+                        onClick: () => onLayoutChange(isFloating ? 'embedded' : 'floating'),
+                      },
+                      h(Icon, { name: 'float', size: 13 }),
+                    )
+                  : null,
+                h(
+                  'button',
+                  {
+                    className: 'rd-icon',
+                    type: 'button',
+                    title: t('refresh'),
+                    'data-spinning': snapshot.refreshing ? 'true' : 'false',
+                    onClick: () => void loadList(true),
+                  },
+                  h(Icon, { name: 'refresh', size: 14 }),
+                ),
+                isFloating
+                  ? h(
+                      'button',
+                      {
+                        className: 'rd-icon',
+                        type: 'button',
+                        title: t('collapse'),
+                        onClick: toggleCollapsed,
+                      },
+                      h(Icon, { name: 'chevronDown', size: 15 }),
+                    )
+                  : null,
               ),
-              typeof onLayoutChange === 'function'
-                ? h(
-                    'button',
-                    {
-                      className: 'rd-icon',
-                      type: 'button',
-                      title: t('layoutToggle'),
-                      onClick: () => onLayoutChange(isFloating ? 'embedded' : 'floating'),
-                    },
-                    h(Icon, { name: 'float', size: 13 }),
-                  )
-                : null,
-              h(
-                'button',
-                {
-                  className: 'rd-icon',
-                  type: 'button',
-                  title: t('refresh'),
-                  'data-spinning': snapshot.refreshing ? 'true' : 'false',
-                  onClick: () => void loadList(true),
-                },
-                h(Icon, { name: 'refresh', size: 14 }),
-              ),
-              isFloating
-                ? h(
-                    'button',
-                    {
-                      className: 'rd-icon',
-                      type: 'button',
-                      title: t('collapse'),
-                      onClick: toggleCollapsed,
-                    },
-                    h(Icon, { name: 'chevronDown', size: 15 }),
-                  )
-                : null,
             ),
-          ),
-          settingsOpen
-            ? renderSettings()
-            : isSplitWorkbench
-              ? h(
-                  'div',
-                  { className: 'rd-workbench-grid' },
-                  h('div', { className: 'rd-workbench-left' }, listPaneContent),
-                  h(
+            settingsOpen
+              ? renderSettings()
+              : isSplitWorkbench
+                ? h(
                     'div',
-                    { className: 'rd-workbench-right', 'aria-label': t('workbench.inspector') },
+                    { className: 'rd-workbench-grid' },
+                    h('div', { className: 'rd-workbench-left' }, listPaneContent),
                     h(
-                      GlassSurface,
-                      { variant: 'card', theme: resolvedTheme, glassDisabled, className: 'rd-inspector-surface' },
-                      preview !== null
-                        ? renderPreviewSurfaceContent(preview, { inlineInspector: true })
-                        : h(
-                            'div',
-                            { className: 'rd-inspector-empty' },
-                            h('span', { className: 'rd-inspector-orb', 'aria-hidden': 'true' }, h(Icon, { name: 'spark', size: 22 })),
-                            h('h3', { className: 'rd-inspector-title' }, t('workbench.selectPrompt')),
-                            h('p', { className: 'rd-inspector-hint' }, t('workbench.selectHint')),
-                          ),
+                      'div',
+                      { className: 'rd-workbench-right', 'aria-label': t('workbench.inspector') },
+                      h(
+                        GlassSurface,
+                        { variant: 'card', theme: resolvedTheme, glassDisabled, className: 'rd-inspector-surface' },
+                        preview !== null
+                          ? renderPreviewSurfaceContent(preview, { inlineInspector: true })
+                          : h(
+                              'div',
+                              { className: 'rd-inspector-empty' },
+                              h('span', { className: 'rd-inspector-orb', 'aria-hidden': 'true' }, h(Icon, { name: 'spark', size: 22 })),
+                              h('h3', { className: 'rd-inspector-title' }, t('workbench.selectPrompt')),
+                              h('p', { className: 'rd-inspector-hint' }, t('workbench.selectHint')),
+                            ),
+                      ),
                     ),
-                  ),
-                )
-              : listPaneContent,
+                  )
+                : listPaneContent,
+            forward !== null ? renderForwardSheet() : null,
+          ),
         ),
       ),
       toast !== null
         ? h(
             'div',
             { className: 'rd-toast-wrap', key: 'toast' },
-            h(GlassSurface, { variant: 'toast', glassDisabled, className: 'rd-toast', role: 'status' }, toast),
+            h(GlassSurface, { variant: 'toast', theme: resolvedTheme, glassDisabled, className: 'rd-toast', role: 'status' }, toast),
           )
         : null,
       preview !== null && !isSplitWorkbench ? renderPreviewModal(preview) : null,

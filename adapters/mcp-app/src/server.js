@@ -179,7 +179,7 @@ const service = createDeliverablesService({
 
 const server = new McpServer({
   name: 'recent-deliverables',
-  version: '1.8.0',
+  version: '1.9.0',
 })
 
 registerAppResource(

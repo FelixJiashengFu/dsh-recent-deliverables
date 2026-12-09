@@ -1,4 +1,4 @@
-# 安装 · Install 1.8.0
+# 安装 · Install 1.9.0
 
 给 **DeepSeek Harness Desktop / Web 插件系统** 及多平台客户端（Antigravity、Claude、Qoder、VS Code / Cursor、独立桌面端）使用。支持 Windows、macOS 与 Linux；需要宿主 Node.js 18.17.0+。插件依赖 `trash` 调用系统废纸篓 / 回收站，安装时需要获取 npm 依赖。
 
@@ -6,7 +6,7 @@
 
 ## 从发布包安装（DeepSeek Harness）
 
-从 [GitHub Releases](https://github.com/FelixJiashengFu/dsh-recent-deliverables/releases/latest) 下载 `dsh-recent-deliverables-1.8.0.tgz`（同页也提供 IDE 用的 `recent-deliverables-1.8.0.vsix` 与 Claude Desktop 用的 `recent-deliverables.mcpb`）。若 npm 未同步最新版，直接使用对应的 Release 发布包即可。
+从 [GitHub Releases](https://github.com/FelixJiashengFu/dsh-recent-deliverables/releases/latest) 下载 `dsh-recent-deliverables-1.9.0.tgz`（同页也提供 IDE 用的 `recent-deliverables-1.9.0.vsix` 与 Claude Desktop 用的 `recent-deliverables.mcpb`）。若 npm 未同步最新版，直接使用对应的 Release 发布包即可。
 
 **方式 A：DSH CLI 安装压缩包**
 
@@ -15,13 +15,13 @@
 macOS / Linux：
 
 ```bash
-dsh plugin --profile desktop add 'dsh-recent-deliverables@file:/绝对路径/dsh-recent-deliverables-1.8.0.tgz' --ignore-scripts --registry=https://registry.npmjs.org/
+dsh plugin --profile desktop add 'dsh-recent-deliverables@file:/绝对路径/dsh-recent-deliverables-1.9.0.tgz' --ignore-scripts --registry=https://registry.npmjs.org/
 ```
 
 Windows PowerShell：
 
 ```powershell
-dsh plugin --profile desktop add 'dsh-recent-deliverables@file:C:/Users/你的用户名/Downloads/dsh-recent-deliverables-1.8.0.tgz' --ignore-scripts --registry=https://registry.npmjs.org/
+dsh plugin --profile desktop add 'dsh-recent-deliverables@file:C:/Users/你的用户名/Downloads/dsh-recent-deliverables-1.9.0.tgz' --ignore-scripts --registry=https://registry.npmjs.org/
 ```
 
 桌面版的 CLI 可能需要使用应用内附带的 `dsh` 可执行文件。`--profile desktop` 换成当前使用的 profile。
@@ -42,8 +42,8 @@ dsh plugin --profile desktop add 'dsh-recent-deliverables@link:/绝对路径/dsh
 
 ## 验证升级
 
-- 设置 → 插件中版本为 **1.8.0**，页面右上角或宿主侧边栏 / 独立工作台出现成品界面。
-- Multi-platform / Antigravity / Desktop 版本支持 **Apple Liquid Glass（WebGL2 折射与弹簧物理）**、浅色 / 深色 / 极简磨砂模式切换，以及 `>= 780px` 自动分栏预览；DSH 宿主插件保持兼容。
+- 设置 → 插件中版本为 **1.9.0**，页面右上角或宿主侧边栏 / 独立工作台出现成品界面。
+- 所有版本（含 DSH 悬浮面板）都支持 **Apple Liquid Glass（WebGL2 折射与弹簧物理）**；DSH 里点左上角头像 → 「外观与语言」可选 **跟随宿主 / 浅色 / 深色** 与 **液态玻璃 / 轻磨砂**，外观与浮窗位置、大小保存到 DSH 数据目录的 `recent-deliverables/ui-prefs.json`；从 1.8.x 升级时原有设置（位置、尺寸、头像、语言等）自动迁移。
 - 展开后有「按分类 / 按目录」和「编辑分类与目录」；编辑会打开独立的圆角胶囊面板，设置在保存后生效。
 - 缩窄浮窗时，长文件名、说明和元信息会完整换行，「交付」标签保持横排。
 - 小垃圾桶居中，点击后才冒出几颗爱心泡泡；按住向下拖时，操作栏在原位切换，列表不会下跳。点「移到废纸篓」执行批量整理。
@@ -56,10 +56,10 @@ dsh plugin --profile desktop add 'dsh-recent-deliverables@link:/绝对路径/dsh
 
 ## 已发布到 npm 后
 
-在添加插件里输入 `dsh-recent-deliverables@1.8.0`，或运行：
+在添加插件里输入 `dsh-recent-deliverables@1.9.0`，或运行：
 
 ```bash
-dsh plugin --profile desktop add dsh-recent-deliverables@1.8.0
+dsh plugin --profile desktop add dsh-recent-deliverables@1.9.0
 ```
 
 npm 与 GitHub 发布状态可能不同。若提示没有这个版本，使用上面的 GitHub 发布包。
@@ -70,7 +70,7 @@ DSH 设置 → 插件 → `dsh-recent-deliverables` → 卸载；或 `dsh plugin
 
 ## English
 
-Download `dsh-recent-deliverables-1.8.0.tgz` (or `recent-deliverables-1.8.0.vsix` / `recent-deliverables.mcpb` for VS Code-compatible IDEs and Claude Desktop) from [Releases](https://github.com/FelixJiashengFu/dsh-recent-deliverables/releases/latest). For Antigravity, Claude, Qoder, VS Code, and Standalone Desktop setup instructions, see [docs/MULTI_PLATFORM.md](./docs/MULTI_PLATFORM.md). Install the DSH package with the DSH CLI using the explicit `dsh-recent-deliverables@file:/absolute/path/dsh-recent-deliverables-1.8.0.tgz` spec above.
+Download `dsh-recent-deliverables-1.9.0.tgz` (or `recent-deliverables-1.9.0.vsix` / `recent-deliverables.mcpb` for VS Code-compatible IDEs and Claude Desktop) from [Releases](https://github.com/FelixJiashengFu/dsh-recent-deliverables/releases/latest). For Antigravity, Claude, Qoder, VS Code, and Standalone Desktop setup instructions, see [docs/MULTI_PLATFORM.md](./docs/MULTI_PLATFORM.md). Install the DSH package with the DSH CLI using the explicit `dsh-recent-deliverables@file:/absolute/path/dsh-recent-deliverables-1.9.0.tgz` spec above.
 
 For a local directory install, extract the package into a permanent folder, run `npm install --omit=dev --ignore-scripts` there, then add that folder's absolute path in DSH Settings → Plugins. Keep the folder in place. Fully quit and reopen DSH after upgrading.
 

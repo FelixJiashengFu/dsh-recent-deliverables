@@ -1,7 +1,7 @@
 /**
  * Recent Deliverables — Host half.
  *
- * Owns eight authenticated Fetch routes inside Connection's authentication
+ * Owns nine authenticated Fetch routes inside Connection's authentication
  * fence:
  *
  *   GET  /api/recent-deliverables.list   the merged, newest-first deliverable list
@@ -12,6 +12,7 @@
  *   POST /api/recent-deliverables.rename rename without replacing an existing entry
  *   GET  /api/recent-deliverables.weather optional, cached approximate-city weather
  *   GET/POST /api/recent-deliverables.organizer automatic/manual organization
+ *   GET/POST /api/recent-deliverables.prefs UI appearance & floating panel preferences
  *
  * The list has two sources:
  *
@@ -35,6 +36,7 @@ import { randomUUID } from 'node:crypto'
 import trash from 'trash'
 import { createWeatherService } from './weather.js'
 import { createOrganizerStore, directoryPath } from './organizer.js'
+import { createPrefsStore } from './packages/core/src/prefs-store.js'
 import { join, dirname } from 'node:path'
 import { homedir } from 'node:os'
 import { validFileName, entryKey, prepareRename, loadAliases, saveAliases, followAlias } from './file-operations.js'
@@ -138,6 +140,14 @@ function mount(ctx, config, trashFile, operations) {
 
   const weather = createWeatherService({ fetch: operations.fetchWeather, signal: lifetime.signal })
 
+  const prefs = createPrefsStore(
+    operations.prefsFile === false
+      ? null
+      : operations.prefsFile ||
+        join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'recent-deliverables', 'ui-prefs.json'),
+    { defaults: { showClock: false, showWeather: false } },
+  )
+
   state.aliasesReady = loadAliases(state.aliasFile).then((aliases) => { state.aliases = aliases })
     .catch((error) => { state.aliasError = error.message })
 
@@ -218,6 +228,23 @@ function mount(ctx, config, trashFile, operations) {
       catch { return json({ error: 'weather-unavailable' }, 503) }
     }),
   })
+  ctx.connection.fetch.register({
+    path: '/api/recent-deliverables.prefs', methods: ['GET', 'POST'], requestBody: 'buffered',
+    fetch: serve(async (request) => {
+      if (request.method === 'GET') {
+        const current = await prefs.get()
+        return json(current, 200, { 'x-rd-prefs-initialized': prefs.hasFile() ? '1' : '0' })
+      }
+      if (request.method !== 'POST') return json({ error: 'method-not-allowed' }, 405)
+      const { body, failure } = await jsonBody(request)
+      if (failure) return failure
+      try {
+        return json(await prefs.save(body))
+      } catch (error) {
+        return json({ error: 'prefs-save-failed', message: error instanceof Error ? error.message : String(error) }, 503)
+      }
+    }),
+  })
 
 }
 
@@ -226,8 +253,8 @@ function mount(ctx, config, trashFile, operations) {
 // ---------------------------------------------------------------------------
 
 /** JSON response with the caching posture every route shares. */
-function json(body, status = 200) {
-  return Response.json(body, { status, headers: { 'cache-control': 'no-store' } })
+function json(body, status = 200, extraHeaders = {}) {
+  return Response.json(body, { status, headers: { 'cache-control': 'no-store', ...extraHeaders } })
 }
 
 /**

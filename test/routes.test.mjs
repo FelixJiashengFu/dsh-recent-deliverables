@@ -22,7 +22,7 @@ async function fixture(t, extra = {}, config = {}, trashFile, operations = {}) {
     },
     ...extra,
   }
-  const mount = createPlugin(trashFile, { renameMapFile: join(base, 'rename-history.json'), organizerFile: join(base, 'organizer.json'), ...operations })
+  const mount = createPlugin(trashFile, { renameMapFile: join(base, 'rename-history.json'), organizerFile: join(base, 'organizer.json'), prefsFile: join(base, 'ui-prefs.json'), ...operations })
   mount({
     effect: (fn) => { const dispose = fn(); t.after(dispose) },
     get: (name) => services[name],
@@ -33,7 +33,7 @@ async function fixture(t, extra = {}, config = {}, trashFile, operations = {}) {
       { method: (['open', 'delete', 'delete-batch', 'rename'].includes(action) || (action === 'organizer' && body !== undefined)) ? 'POST' : 'GET',
         ...((['delete', 'delete-batch', 'rename'].includes(action) || (action === 'organizer' && body !== undefined)) ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? { path }) } : {}) }),
   )
-  return { base, root, call, opened, services, routes }
+  return { base, root, call, opened, services, routes, prefsFile: join(base, 'ui-prefs.json') }
 }
 
 test('file and desktop routes reject parent traversal and sibling paths', async (t) => {
@@ -539,4 +539,47 @@ test('organizer requires JSON POST for writes and rejects stale revisions', asyn
   assert.equal((await call('organizer', '', { ...settings, revision: 'forged' })).status, 409)
   assert.equal((await call('organizer', '', { preferences: settings.preferences })).status, 409)
   assert.equal((await (await call('organizer')).json()).revision, settings.revision)
+})
+
+
+test('prefs route seeds defaults, persists theme, material and floating geometry, and flags first use', async (t) => {
+  const f = await fixture(t)
+  const route = f.routes.get('/api/recent-deliverables.prefs')
+  const get = () => route(new Request('http://localhost/api/recent-deliverables.prefs'))
+  const post = (body) => route(new Request('http://localhost/api/recent-deliverables.prefs', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: typeof body === 'string' ? body : JSON.stringify(body) }))
+
+  const first = await get()
+  assert.equal(first.status, 200)
+  assert.equal(first.headers.get('x-rd-prefs-initialized'), '0', 'no stored file yet, so a client may seed its old local settings')
+  const defaults = await first.json()
+  assert.equal(defaults.themeMode, 'auto')
+  assert.equal(defaults.glassStyle, 'liquid')
+  assert.equal(defaults.showClock, false, 'clock stays opt-in in DSH')
+  assert.equal(defaults.showWeather, false, 'weather stays opt-in in DSH')
+  assert.equal(defaults.collapsed, false)
+  assert.equal(defaults.size, null)
+
+  const saved = await post({ themeMode: 'dark', glassStyle: 'frosted', collapsed: true, right: 42.4, top: 77, size: { width: 480.6, height: 610 }, language: 'zh', bogus: 'ignored' })
+  assert.equal(saved.status, 200)
+  const body = await saved.json()
+  assert.equal(body.themeMode, 'dark')
+  assert.equal(body.glassStyle, 'frosted')
+  assert.equal(body.collapsed, true)
+  assert.equal(body.right, 42)
+  assert.deepEqual(body.size, { width: 481, height: 610 })
+  assert.equal('bogus' in body, false)
+
+  const invalid = await (await post({ themeMode: 'sepia', glassStyle: 'jelly', size: { width: -4, height: 10 } })).json()
+  assert.equal(invalid.themeMode, 'auto')
+  assert.equal(invalid.glassStyle, 'liquid')
+  assert.equal(invalid.size, null)
+  assert.equal(invalid.language, 'zh', 'unrelated saved values survive a patch')
+
+  assert.equal((await post('{not json')).status >= 400, true)
+  const again = await get()
+  assert.equal(again.headers.get('x-rd-prefs-initialized'), '1')
+  const stored = JSON.parse(await readFile(f.prefsFile, 'utf8'))
+  assert.equal(stored.version, 1)
+  assert.equal(stored.prefs.language, 'zh')
 })

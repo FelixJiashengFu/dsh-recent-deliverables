@@ -2,7 +2,7 @@
   "name": "recent-deliverables",
   "displayName": "Recent Deliverables · 最近成品",
   "description": "Apple Liquid Glass workbench for Antigravity: browse, preview, rename, organize, attach to chat, and safely trash recent deliverables across workspaces and artifacts.",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "logo": "assets/logo.svg",
   "author": {
     "name": "Jiasheng Fu",

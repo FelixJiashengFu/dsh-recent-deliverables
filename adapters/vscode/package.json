@@ -2,7 +2,7 @@
   "name": "recent-deliverables",
   "displayName": "Recent Deliverables · 最近成品",
   "description": "Browse, preview, rename, organize, and safely trash recently generated files inside Qoder IDE, VS Code, Cursor, and Windsurf.",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "publisher": "felixjiashengfu",
   "license": "MIT",
   "icon": "media/icon.png",

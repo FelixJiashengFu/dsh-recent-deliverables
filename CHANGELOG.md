@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.9.0 — 2026-12-08
+
+- Bring the Apple Liquid Glass UI (WebGL2 refraction, damped-spring controls, `GlassLens` segmented tabs, droplet search) to the **DeepSeek Harness** floating panel. The root `client.js` is now generated from `adapters/dsh/src/client-entry.js` and the shared `packages/ui` by `npm run build:dsh` (also part of `npm run build:all`); it only requires `react` from the host.
+- Add Light / Dark / Follow-Host themes (live DSH `ctx.theme` / `data-ds-dark-theme` sync) and Liquid / Frosted material to DSH, with host-locale lookup while the language is "follow host".
+- Add `GET/POST /api/recent-deliverables.prefs` to the DSH host, persisting theme, material, language, avatar, clock/weather, filters and floating position/size in `recent-deliverables/ui-prefs.json`. Existing 1.8.x browser-local settings migrate automatically on first load.
+- Shared UI: floating panel is a glass host with its own clipping shell, `presentPending` follow-up refresh, IM Assistant forwarding sheet (DSH only), click-into-iframe auto-collapse, weather source attribution; glass controls follow the resolved panel theme. Removed a global `html,body` style that leaked into host pages.
+- Build scripts: VS Code `.vsix` name follows `package.json`, and `npx`/`python3` are chosen per platform.
+
 ## 1.8.0 — 2026-12-06
 
 - Extract shared core (`packages/core`) and React workbench UI (`packages/ui`) to support **Antigravity**, **Claude Desktop / Cowork / Code** (`.mcpb` and CLI plugin), **Qoder**, **VS Code / Cursor / Antigravity IDE / Trae** (`.vsix`), **Standalone Desktop Companion**, and **DeepSeek Harness (DSH)**.

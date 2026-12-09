@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { cp, mkdir, rm } from 'node:fs/promises'
+import { cp, mkdir, readFile, rm } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
@@ -40,11 +40,13 @@ await build({
   define: { 'process.env.NODE_ENV': '"production"' },
 })
 
-const vsixOut = join(DIST_DIR, 'recent-deliverables-1.8.0.vsix')
-execFileSync('npx.cmd', ['@vscode/vsce', 'package', '--no-dependencies', '--out', vsixOut], {
+const { version } = JSON.parse(await readFile(join(EXT_DIR, 'package.json'), 'utf8'))
+const vsixOut = join(DIST_DIR, `recent-deliverables-${version}.vsix`)
+const isWindows = process.platform === 'win32'
+execFileSync(isWindows ? 'npx.cmd' : 'npx', ['--yes', '@vscode/vsce', 'package', '--no-dependencies', '--out', vsixOut], {
   cwd: EXT_DIR,
   stdio: 'inherit',
-  shell: true,
+  shell: isWindows,
 })
 
 console.log(`Built VSIX at ${vsixOut}`)
