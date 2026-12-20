@@ -1,6 +1,6 @@
 {
   "name": "dsh-recent-deliverables",
-  "version": "1.9.0",
+  "version": "1.9.1",
   "description": "Apple Liquid Glass workbench & recent deliverables panel for Antigravity, Claude, Qoder, VS Code/Cursor, Standalone Desktop, and DeepSeek Harness.",
   "type": "module",
   "exports": {
@@ -9,22 +9,22 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-    "files": [
-        "index.js",
-        "logic.js",
-        "file-operations.js",
-        "weather.js",
-        "organizer.js",
-        "packages/core/src/*.js",
-        "client.js",
-        "cordis.patch.yml",
-        "locale/*.json",
-        "icon.svg",
-        "README.md",
-        "INSTALL.md",
-        "LICENSE",
-        "CHANGELOG.md"
-    ],
+  "files": [
+    "index.js",
+    "logic.js",
+    "file-operations.js",
+    "weather.js",
+    "organizer.js",
+    "packages/core/src/*.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "INSTALL.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
   "icon": "./icon.svg",
   "dsh": {
     "bundle": {

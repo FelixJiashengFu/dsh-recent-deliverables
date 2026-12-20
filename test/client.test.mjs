@@ -31,10 +31,11 @@ import {
   weatherSymbol,
   blankOrganizer,
   categoryFilters,
+  matchesCategory,
 } from '../packages/ui/src/helpers.js'
 import { DICTIONARY, translate } from '../packages/ui/src/i18n.js'
 import { createHttpTransport } from '../packages/ui/src/transport.js'
-import { collectForwardTargets, forwardPrompt, PLATFORM_IDS } from '../adapters/dsh/src/forward.js'
+import { collectForwardTargets, forwardPrompt, IM_API_URL, IM_REMOVE_URL, PLATFORM_IDS } from '../adapters/dsh/src/forward.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
@@ -156,6 +157,8 @@ test('old preferences migrate without losing the filter or drag anchor', () => {
   assert.equal(normalizeUiState({ themeMode: 'sepia' }).themeMode, 'auto')
   assert.equal(normalizeUiState({ glassStyle: 'frosted' }).glassStyle, 'frosted')
   assert.equal(normalizeUiState({ glassStyle: 'jelly' }).glassStyle, 'liquid')
+  assert.equal(normalizeUiState({ filterMode: 'categories', organizerMode: 'directory' }).filterMode, 'categories')
+  assert.equal(normalizeUiState({ organizerMode: 'directory' }).filterMode, 'directories')
 })
 
 test('character preferences accept local images and emoji but reject external URLs and SVG', () => {
@@ -260,6 +263,11 @@ test('automatic categories keep new types and support explicit custom rules and 
   assert.equal(filters.some((item) => item.key === 'image'), false)
   assert.equal(filters.some((item) => item.key === 'text'), true)
   assert.equal(categoryFilters([...items, { name: 'table.xlsx', kind: 'sheet' }], prefs, 'en').some((item) => item.key === 'sheet'), true)
+  const readmeRule = { key: 'custom-readme', custom: { extensions: ['readme'], contains: '' } }
+  assert.equal(matchesCategory({ name: 'README', ext: '', kind: 'other' }, readmeRule), false)
+  assert.equal(matchesCategory({ name: 'README', kind: 'other' }, readmeRule), false)
+  assert.equal(matchesCategory({ name: '.env', kind: 'other' }, { key: 'custom-env', custom: { extensions: ['env'], contains: '' } }), false)
+  assert.equal(matchesCategory({ name: 'notes.readme', kind: 'other' }, readmeRule), true)
 })
 
 test('directory filters keep sibling prefixes distinct and match Windows drive paths', () => {
@@ -411,6 +419,8 @@ test('built client.js only needs react and keeps host CSS clean', () => {
   for (const marker of ['data-glass-host', 'webgl2', 'glassStyle', 'themeMode', 'api/dsh-im-connect/channels', 'api/recent-deliverables.prefs']) {
     assert.ok(source.includes(marker), `bundle contains ${marker}`)
   }
+  assert.equal(IM_API_URL, '/api/dsh-im-connect/channels')
+  assert.equal(IM_REMOVE_URL, '/api/dsh-im-connect/sessions/remove')
 })
 
 test('client factory registers one shell.overlay entry and requests services optionally', () => {
@@ -435,6 +445,19 @@ test('apply tolerates a missing or present remote.session namespace', () => {
   const withRemote = materialize(reactStub, { remoteSession: { prompt: async () => ({ accepted: true }) } })
   assert.doesNotThrow(() => withRemote.entry.apply(withRemote.context))
   assert.equal(withRemote.registration().slot.id, 'recent-deliverables')
+})
+
+test('transport forwards force=1 on forced list refreshes', async () => {
+  const urls = []
+  await withBrowser(memoryStorage(), async (url) => {
+    urls.push(String(url))
+    return Response.json({ items: [] })
+  }, async () => {
+    const transport = createHttpTransport('', '')
+    await transport.list()
+    await transport.list({ force: true })
+  })
+  assert.deepEqual(urls, ['/api/recent-deliverables.list', '/api/recent-deliverables.list?force=1'])
 })
 
 test('the registered panel server-renders as a floating liquid-glass surface', async (t) => {

@@ -148,6 +148,435 @@ export function createDeliverablesPanel(React) {
     return h(Icon, { name: 'stack', size })
   }
 
+  function OrganizerEditorModal({
+    initialTab,
+    items,
+    transport,
+    activeLang,
+    resolvedTheme,
+    glassDisabled,
+    t,
+    onClose,
+    onSaved,
+  }) {
+    const [tab, setTab] = React.useState(initialTab)
+    const [data, setData] = React.useState(null)
+    const [draft, setDraft] = React.useState(blankOrganizer)
+    const [phase, setPhase] = React.useState('loading')
+    const [error, setError] = React.useState(null)
+    const [newPath, setNewPath] = React.useState('')
+    const dialogRef = React.useRef(null)
+    const alive = React.useRef(true)
+    const busy = phase === 'saving'
+    const clone = (value) => JSON.parse(JSON.stringify(value))
+
+    const load = async () => {
+      setPhase('loading')
+      setError(null)
+      try {
+        const value = await transport.getOrganizer()
+        if (!value?.preferences) throw new Error('organizer.loadError')
+        if (!alive.current) return
+        setData(value)
+        setDraft(clone(value.preferences))
+        setNewPath('')
+        setPhase('ready')
+      } catch {
+        if (alive.current) {
+          setError(t('organizer.loadError'))
+          setPhase('error')
+        }
+      }
+    }
+
+    React.useEffect(() => {
+      alive.current = true
+      void load()
+      return () => { alive.current = false }
+    }, [])
+
+    React.useEffect(() => {
+      const previous = document.activeElement
+      dialogRef.current?.querySelector('[role="tab"][aria-selected="true"]')?.focus()
+      return () => {
+        if (previous?.isConnected) previous.focus?.()
+      }
+    }, [])
+
+    React.useEffect(() => {
+      const key = (event) => {
+        if (event.key === 'Escape') {
+          event.stopPropagation()
+          event.preventDefault()
+          if (!busy) onClose()
+        }
+      }
+      window.addEventListener('keydown', key, true)
+      return () => window.removeEventListener('keydown', key, true)
+    }, [busy, onClose])
+
+    const edit = (action) => setDraft((current) => { const next = clone(current); action(next); return next })
+    const setName = (id, label) => edit((next) => {
+      next.categories.names = next.categories.names.filter((item) => item.id !== id).concat({ id, label })
+      const custom = next.categories.custom.find((item) => item.id === id)
+      if (custom) custom.name = label
+    })
+    const setDirectoryName = (path, label) => edit((next) => {
+      next.directories.names = next.directories.names.filter((item) => item.path !== path).concat({ path, label })
+    })
+    const addPath = () => {
+      const path = newPath.trim()
+      if (!path) return
+      edit((next) => { if (!next.directories.extra.includes(path)) next.directories.extra.push(path) })
+      setNewPath('')
+      setError(null)
+    }
+    const save = async () => {
+      if (phase !== 'ready' || !data) return
+      const preferences = clone(draft)
+      if (newPath.trim() && !preferences.directories.extra.includes(newPath.trim())) {
+        preferences.directories.extra.push(newPath.trim())
+      }
+      setPhase('saving')
+      setError(null)
+      try {
+        const value = await transport.saveOrganizer(preferences, data.revision)
+        await onSaved(value)
+        if (alive.current) onClose()
+      } catch (err) {
+        if (!alive.current) return
+        const code = err?.code || ''
+        const key =
+          code === 'organizer-conflict'
+            ? 'organizer.conflict'
+            : ['directory-unavailable', 'invalid-directory'].includes(code)
+              ? 'organizer.directoryError'
+              : ['invalid-category', 'empty-category-rule', 'invalid-extension'].includes(code)
+                ? 'organizer.ruleError'
+                : 'organizer.saveError'
+        setError(t(key, { path: err?.path || '' }))
+        setPhase('ready')
+      }
+    }
+
+    const editorFilters = categoryFilters(items, draft, activeLang, true)
+    const ranks = new Map(draft.directories.order.map((path, index) => [path, index]))
+    const known = new Map((data?.directories || []).map((root) => [root.path, root]))
+    const roots = [
+      ...(data?.directories || []).filter((root) => root.source !== 'manual'),
+      ...draft.directories.extra.map(
+        (path) =>
+          known.get(path) || {
+            path,
+            label: path.split(/[/\\]/).filter(Boolean).pop() || path,
+            source: 'manual',
+            available: true,
+          },
+      ),
+    ]
+      .filter((root, index, all) => all.findIndex((item) => item.path === root.path) === index)
+      .sort((a, b) => (ranks.get(a.path) ?? 100000) - (ranks.get(b.path) ?? 100000))
+    const dirty = data && (JSON.stringify(data.preferences) !== JSON.stringify(draft) || Boolean(newPath.trim()))
+    const reorderCategory = (id, delta) => edit((next) => {
+      next.categories.order = movedEntry(editorFilters.map((filter) => filter.key), id, delta)
+    })
+    const reorderDirectory = (path, delta) => edit((next) => {
+      next.directories.order = movedEntry(roots.map((root) => root.path), path, delta)
+    })
+    const iconButton = (name, label, action, disabled = false) =>
+      h('button', { type: 'button', className: 'rd-editor-icon', title: label, 'aria-label': label, disabled: busy || disabled, onClick: action }, h(Icon, { name, size: 14 }))
+
+    return h(
+      'div',
+      { className: 'rd-editor-backdrop', onPointerDown: (event) => { if (event.target === event.currentTarget && !busy) onClose() } },
+      h(
+        GlassSurface,
+        {
+          variant: 'pane',
+          theme: resolvedTheme,
+          glassDisabled,
+          className: 'rd-editor',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-labelledby': 'rd-organizer-title',
+          ref: dialogRef,
+        },
+        h('div', { className: 'rd-editor-cap', 'aria-hidden': 'true' }),
+        h(
+          'header',
+          { className: 'rd-editor-head' },
+          h('span', { className: 'rd-editor-orb' }, h(Icon, { name: 'stack', size: 20 })),
+          h('div', { className: 'rd-editor-heading' }, h('h2', { id: 'rd-organizer-title' }, t('organizer.title')), h('p', null, t('organizer.subtitle'))),
+          iconButton('close', t('close'), onClose),
+        ),
+        h(
+          'div',
+          { className: 'rd-editor-navigation' },
+          h(GlassSegmentedTabs, {
+            key: 'organizer-tabs-' + resolvedTheme,
+            role: 'tablist',
+            'aria-label': t('organizer.title'),
+            size: 'sm',
+            glassDisabled,
+            value: tab,
+            onValueChange: (next) => { if (!busy) setTab(next) },
+            options: [
+              { value: 'categories', label: t('organizer.categories') },
+              { value: 'directories', label: t('organizer.directories') },
+            ],
+          }),
+          h('span', { className: 'rd-editor-auto' }, h(Icon, { name: 'spark', size: 12 }), t('organizer.autoOn')),
+        ),
+        h(
+          'div',
+          { className: 'rd-editor-body', role: 'tabpanel', 'aria-busy': busy },
+          phase === 'loading'
+            ? h('div', { className: 'rd-editor-loading', role: 'status' }, h('span', { className: 'rd-spinner' }), t('organizer.loading'))
+            : !data
+              ? h(
+                  'div',
+                  { className: 'rd-editor-loading', role: 'alert' },
+                  error,
+                  h(GlassButton, { variant: 'clear', size: 'sm', theme: resolvedTheme, glassDisabled, onClick: load }, t('retry')),
+                )
+              : tab === 'categories'
+                ? h(
+                    React.Fragment,
+                    null,
+                    h('div', { className: 'rd-editor-intro' }, h('h3', null, t('organizer.autoCategories')), h('p', null, t('organizer.categoryHint'))),
+                    h(
+                      'div',
+                      { className: 'rd-editor-cards' },
+                      editorFilters.map((filter, index) => {
+                        const name = draft.categories.names.find((item) => item.id === filter.key)?.label ?? filter.label
+                        return h(
+                          'div',
+                          { className: 'rd-editor-card', key: filter.key },
+                          h(
+                            'div',
+                            { className: 'rd-editor-card-row' },
+                            h('span', { className: 'rd-editor-type', style: { '--rd-hue': KIND_COLOR[filter.key] || KIND_COLOR.other } }, filter.custom ? '＋' : KIND_CODE[filter.key] || 'ALL'),
+                            h(
+                              'div',
+                              { className: 'rd-editor-card-main' },
+                              h('input', { type: 'text', className: 'rd-editor-name', maxLength: 48, disabled: busy, value: name, 'aria-label': `${t('organizer.categoryName')} — ${filter.key}`, onChange: (event) => setName(filter.key, event.target.value) }),
+                              h('span', { className: 'rd-editor-caption' }, t(filter.custom ? 'organizer.custom' : 'organizer.automatic'), ' · ', t('footer.count', { n: filter.count })),
+                            ),
+                            h(
+                              'div',
+                              { className: 'rd-editor-toggle-label' },
+                              h(GlassSwitch, {
+                                size: 'sm',
+                                glassDisabled,
+                                disabled: busy || filter.key === 'all',
+                                checked: !draft.categories.hidden.includes(filter.key),
+                                'aria-label': `${t('organizer.showCategory')} — ${filter.key}`,
+                                onChange: (checked) =>
+                                  edit((next) => {
+                                    next.categories.hidden = next.categories.hidden.filter((id) => id !== filter.key)
+                                    if (!checked) next.categories.hidden.push(filter.key)
+                                  }),
+                              }),
+                            ),
+                            h(
+                              'div',
+                              { className: 'rd-editor-order' },
+                              iconButton('up', `${t('organizer.up')} — ${filter.key}`, () => reorderCategory(filter.key, -1), index === 0),
+                              iconButton('chevronDown', `${t('organizer.down')} — ${filter.key}`, () => reorderCategory(filter.key, 1), index === editorFilters.length - 1),
+                            ),
+                          ),
+                          filter.custom
+                            ? h(
+                                'div',
+                                { className: 'rd-editor-rules' },
+                                h(
+                                  'label',
+                                  null,
+                                  t('organizer.extensions'),
+                                  h('input', {
+                                    type: 'text',
+                                    className: 'rd-editor-field',
+                                    disabled: busy,
+                                    value: filter.custom.extensionsText ?? filter.custom.extensions.join(', '),
+                                    placeholder: 'pdf, docx',
+                                    onChange: (event) =>
+                                      edit((next) => {
+                                        const custom = next.categories.custom.find((item) => item.id === filter.key)
+                                        custom.extensionsText = event.target.value
+                                        custom.extensions = event.target.value.split(/[,，\s]+/).map((ext) => ext.replace(/^\./, '').toLowerCase()).filter(Boolean)
+                                      }),
+                                  }),
+                                ),
+                                h(
+                                  'label',
+                                  null,
+                                  t('organizer.contains'),
+                                  h('input', {
+                                    type: 'text',
+                                    className: 'rd-editor-field',
+                                    disabled: busy,
+                                    value: filter.custom.contains,
+                                    maxLength: 120,
+                                    onChange: (event) => edit((next) => { next.categories.custom.find((item) => item.id === filter.key).contains = event.target.value }),
+                                  }),
+                                ),
+                                h(
+                                  'button',
+                                  {
+                                    type: 'button',
+                                    className: 'rd-link',
+                                    disabled: busy,
+                                    onClick: () =>
+                                      edit((next) => {
+                                        next.categories.custom = next.categories.custom.filter((item) => item.id !== filter.key)
+                                        next.categories.names = next.categories.names.filter((item) => item.id !== filter.key)
+                                        next.categories.order = next.categories.order.filter((id) => id !== filter.key)
+                                        next.categories.hidden = next.categories.hidden.filter((id) => id !== filter.key)
+                                      }),
+                                  },
+                                  t('organizer.removeCategory'),
+                                ),
+                              )
+                            : null,
+                        )
+                      }),
+                    ),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'rd-editor-add',
+                        disabled: busy,
+                        onClick: () =>
+                          edit((next) => {
+                            next.categories.custom.push({
+                              id: `custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+                              name: t('organizer.newCategory'),
+                              extensions: ['pdf'],
+                              contains: '',
+                            })
+                          }),
+                      },
+                      '+ ',
+                      t('organizer.addCategory'),
+                    ),
+                  )
+                : h(
+                    React.Fragment,
+                    null,
+                    h('div', { className: 'rd-editor-intro' }, h('h3', null, t('organizer.autoDirectories')), h('p', null, t('organizer.directoryHint'))),
+                    h(
+                      'div',
+                      { className: 'rd-editor-cards' },
+                      roots.map((root, index) => {
+                        const name = draft.directories.names.find((item) => item.path === root.path)?.label ?? root.autoLabel ?? root.label
+                        const inherited = draft.directories.disabled.some((path) => path !== root.path && inDirectory({ path: root.path }, path))
+                        const enabled = !root.profileBlocked && !inherited && !draft.directories.disabled.includes(root.path)
+                        return h(
+                          'div',
+                          { className: 'rd-editor-card', key: root.path },
+                          h(
+                            'div',
+                            { className: 'rd-editor-card-row' },
+                            h('span', { className: 'rd-editor-type' }, h(Icon, { name: 'folder', size: 17 })),
+                            h(
+                              'div',
+                              { className: 'rd-editor-card-main' },
+                              h('input', { type: 'text', className: 'rd-editor-name', maxLength: 64, disabled: busy, value: name, onChange: (event) => setDirectoryName(root.path, event.target.value) }),
+                              h('span', { className: 'rd-editor-caption' }, t(root.source === 'manual' ? 'organizer.manual' : 'organizer.automatic'), root.available === false ? ` · ${t('organizer.unavailable')}` : '', inherited ? ` · ${t('organizer.parentDisabled')}` : ''),
+                            ),
+                            h(
+                              'div',
+                              { className: 'rd-editor-toggle-label' },
+                              h(GlassSwitch, {
+                                size: 'sm',
+                                glassDisabled,
+                                disabled: busy || inherited || root.profileBlocked,
+                                checked: enabled,
+                                'aria-label': `${t('organizer.collect')} — ${name}`,
+                                onChange: (checked) =>
+                                  edit((next) => {
+                                    next.directories.disabled = next.directories.disabled.filter((path) => path !== root.path)
+                                    if (!checked) next.directories.disabled.push(root.path)
+                                  }),
+                              }),
+                            ),
+                            h(
+                              'div',
+                              { className: 'rd-editor-order' },
+                              iconButton('up', `${t('organizer.up')} — ${root.path}`, () => reorderDirectory(root.path, -1), index === 0),
+                              iconButton('chevronDown', `${t('organizer.down')} — ${root.path}`, () => reorderDirectory(root.path, 1), index === roots.length - 1),
+                            ),
+                          ),
+                          h('p', { className: 'rd-editor-path' }, root.path),
+                          root.source === 'manual'
+                            ? h(
+                                'button',
+                                {
+                                  type: 'button',
+                                  className: 'rd-link',
+                                  disabled: busy,
+                                  onClick: () =>
+                                    edit((next) => {
+                                      next.directories.extra = next.directories.extra.filter((path) => path !== root.path)
+                                      next.directories.names = next.directories.names.filter((item) => item.path !== root.path)
+                                      next.directories.disabled = next.directories.disabled.filter((path) => path !== root.path)
+                                    }),
+                                },
+                                t('organizer.removeDirectory'),
+                              )
+                            : null,
+                        )
+                      }),
+                    ),
+                    roots.length === 0 ? h('p', { className: 'rd-editor-note' }, t('organizer.noDirectories')) : null,
+                    h(
+                      'label',
+                      { className: 'rd-editor-path-add' },
+                      t('organizer.addDirectory'),
+                      h(
+                        'span',
+                        { className: 'rd-editor-path-form' },
+                        h('input', {
+                          type: 'text',
+                          className: 'rd-editor-field',
+                          disabled: busy,
+                          value: newPath,
+                          placeholder: t('organizer.directoryPlaceholder'),
+                          onChange: (event) => setNewPath(event.target.value),
+                          onKeyDown: (event) => { if (event.key === 'Enter') { event.preventDefault(); addPath() } },
+                        }),
+                        h(GlassButton, { variant: 'clear', size: 'sm', theme: resolvedTheme, glassDisabled, disabled: busy || !newPath.trim(), onClick: addPath }, t('organizer.add')),
+                      ),
+                    ),
+                    h('p', { className: 'rd-editor-note' }, t('organizer.filesSafe')),
+                  ),
+        ),
+        error && data ? h('div', { className: 'rd-editor-error', role: 'alert' }, error, h('button', { type: 'button', className: 'rd-link', disabled: busy, onClick: load }, t('organizer.reload'))) : null,
+        h(
+          'footer',
+          { className: 'rd-editor-footer' },
+          h('span', { className: 'rd-editor-save-state', role: 'status' }, t(busy ? 'organizer.saving' : dirty ? 'organizer.unsaved' : 'organizer.autoHint')),
+          h('button', { type: 'button', className: 'rd-link', disabled: busy || !data, onClick: () => { setDraft(blankOrganizer()); setNewPath(''); setError(null) } }, t('organizer.reset')),
+          h(GlassButton, { variant: 'clear', size: 'sm', theme: resolvedTheme, glassDisabled, disabled: busy, onClick: onClose }, t('organizer.cancel')),
+          h(
+            GlassButton,
+            {
+              variant: 'tinted',
+              size: 'sm',
+              theme: resolvedTheme,
+              glassDisabled,
+              disabled: phase !== 'ready' || !data,
+              icon: busy ? h('span', { className: 'rd-spinner sm' }) : h(Icon, { name: 'check', size: 13 }),
+              onClick: save,
+            },
+            t(busy ? 'organizer.saving' : 'organizer.save'),
+          ),
+        ),
+      ),
+    )
+  }
+
   return function DeliverablesPanel({
     transport,
     layout = 'embedded',
@@ -236,8 +665,16 @@ export function createDeliverablesPanel(React) {
     const pendingRenamesRef = React.useRef(new Map())
     const mutationVersionRef = React.useRef(0)
     const inFlightLoadRef = React.useRef(null)
+    const pendingForceRef = React.useRef(false)
+    const unmountedRef = React.useRef(false)
     const weatherInFlightRef = React.useRef(null)
     const weatherLastTryRef = React.useRef(0)
+    const weatherSnapRef = React.useRef(weatherSnap)
+    const attachedPathsRef = React.useRef(attachedPaths)
+    const initialOverridesRef = React.useRef({ initialFilter, initialDirectory, initialMode })
+    initialOverridesRef.current = { initialFilter, initialDirectory, initialMode }
+    weatherSnapRef.current = weatherSnap
+    attachedPathsRef.current = attachedPaths
     const toastTimerRef = React.useRef(null)
     const heartTimersRef = React.useRef(new Set())
     const sweepRef = React.useRef(null)
@@ -349,11 +786,12 @@ export function createDeliverablesPanel(React) {
         .then((loaded) => {
           if (cancelled || !loaded) return
           const normalized = normalizeUiState(loaded)
+          const overrides = initialOverridesRef.current
           setUi((current) => ({
             ...normalized,
-            ...(initialFilter ? { filter: initialFilter, filterMode: 'categories' } : {}),
-            ...(initialDirectory ? { directory: initialDirectory, filterMode: 'directories' } : {}),
-            ...(initialMode ? { filterMode: initialMode } : {}),
+            ...(overrides.initialFilter ? { filter: overrides.initialFilter, filterMode: 'categories' } : {}),
+            ...(overrides.initialDirectory ? { directory: overrides.initialDirectory, filterMode: 'directories' } : {}),
+            ...(overrides.initialMode ? { filterMode: overrides.initialMode } : {}),
             collapsed: isFloating ? normalized.collapsed : false,
           }))
           if (normalized.right !== null && normalized.top !== null) {
@@ -362,10 +800,19 @@ export function createDeliverablesPanel(React) {
         })
         .catch(() => {})
       return () => { cancelled = true }
-    }, [transport, isFloating, initialFilter, initialDirectory, initialMode])
+    }, [transport, isFloating])
 
     const loadList = React.useCallback(async (force = false) => {
-      if (inFlightLoadRef.current) return inFlightLoadRef.current
+      if (inFlightLoadRef.current) {
+        if (!force) return inFlightLoadRef.current
+        pendingForceRef.current = true
+        return inFlightLoadRef.current.then(() => {
+          if (pendingForceRef.current && !unmountedRef.current) return loadList(true)
+          return undefined
+        })
+      }
+      pendingForceRef.current = false
+      if (unmountedRef.current) return undefined
       setSnapshot((prev) =>
         prev.items.length > 0
           ? { ...prev, refreshing: true }
@@ -375,6 +822,7 @@ export function createDeliverablesPanel(React) {
       const promise = (async () => {
         try {
           const payload = await transport.list({ force })
+          if (unmountedRef.current) return
           const incoming = Array.isArray(payload?.items) ? payload.items : []
           const removedTokens = removedTokensRef.current
           const pendingRenames = pendingRenamesRef.current
@@ -424,6 +872,7 @@ export function createDeliverablesPanel(React) {
             }
           }
         } catch (err) {
+          if (unmountedRef.current) return
           setSnapshot((prev) => ({
             ...prev,
             status: prev.items.length > 0 ? 'ready' : 'error',
@@ -472,10 +921,11 @@ export function createDeliverablesPanel(React) {
     const loadWeather = React.useCallback(async (force = false) => {
       if (typeof transport.getWeather !== 'function') return
       if (weatherInFlightRef.current) return weatherInFlightRef.current
+      const currentWeather = weatherSnapRef.current
       if (
         !force &&
         weatherLastTryRef.current &&
-        Date.now() - weatherLastTryRef.current < (weatherSnap.status === 'error' || weatherSnap.data?.stale ? 60000 : WEATHER_MS)
+        Date.now() - weatherLastTryRef.current < (currentWeather.status === 'error' || currentWeather.data?.stale ? 60000 : WEATHER_MS)
       ) {
         return
       }
@@ -484,11 +934,13 @@ export function createDeliverablesPanel(React) {
       weatherInFlightRef.current = (async () => {
         try {
           const data = await transport.getWeather()
+          if (unmountedRef.current) return
           if (typeof data?.city !== 'string' || !Number.isInteger(data?.code) || !Number.isFinite(data?.temperature)) {
             throw new Error('weather-unavailable')
           }
           setWeatherSnap({ status: 'ready', data })
         } catch {
+          if (unmountedRef.current) return
           setWeatherSnap((prev) => ({
             status: 'error',
             data: prev.data ? { ...prev.data, stale: true } : null,
@@ -498,10 +950,10 @@ export function createDeliverablesPanel(React) {
         }
       })()
       return weatherInFlightRef.current
-    }, [transport, weatherSnap.status, weatherSnap.data?.stale])
+    }, [transport])
 
     React.useEffect(() => {
-      if (!ui.showClock) return undefined
+      if (!ui.showClock || (isFloating && ui.collapsed)) return undefined
       let timer = null
       const tick = () => {
         if (timer !== null) window.clearTimeout(timer)
@@ -518,10 +970,10 @@ export function createDeliverablesPanel(React) {
         window.removeEventListener('focus', tick)
         document.removeEventListener('visibilitychange', tick)
       }
-    }, [ui.showClock])
+    }, [ui.showClock, isFloating, ui.collapsed])
 
     React.useEffect(() => {
-      if (!ui.showWeather) return undefined
+      if (!ui.showWeather || (isFloating && ui.collapsed)) return undefined
       const refresh = () => {
         if (document.visibilityState !== 'hidden') void loadWeather()
       }
@@ -534,7 +986,7 @@ export function createDeliverablesPanel(React) {
         window.removeEventListener('focus', refresh)
         document.removeEventListener('visibilitychange', refresh)
       }
-    }, [ui.showWeather, loadWeather])
+    }, [ui.showWeather, isFloating, ui.collapsed, loadWeather])
 
     React.useEffect(() => setRowLimit(ROW_BATCH), [ui.filter, ui.directory, ui.filterMode, query])
 
@@ -653,16 +1105,17 @@ export function createDeliverablesPanel(React) {
       return () => window.removeEventListener('keydown', onKey, true)
     }, [forward !== null])
 
-    React.useEffect(
-      () => () => {
+    React.useEffect(() => {
+      unmountedRef.current = false
+      return () => {
+        unmountedRef.current = true
         if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current)
         if (followUpTimerRef.current !== null) window.clearTimeout(followUpTimerRef.current)
         sweepRef.current?.cleanup()
         resizeStateRef.current?.cleanup()
         for (const timer of heartTimersRef.current) window.clearTimeout(timer)
-      },
-      [],
-    )
+      }
+    }, [])
 
     React.useEffect(() => {
       if (!isFloating) return
@@ -725,14 +1178,14 @@ export function createDeliverablesPanel(React) {
       }
     }, [isFloating, ui.collapsed, settingsOpen, ui.language, ui.size, ui.showClock, ui.showWeather, transport])
 
-    const updatePreference = (patch) => {
+    const updatePreference = React.useCallback((patch) => {
       setUi((current) => ({ ...current, ...patch }))
       Promise.resolve(transport.saveUiPrefs?.(patch))
         .then((ok) => {
           if (ok === false) showToast(t('settings.notSaved'))
         })
         .catch(() => showToast(t('settings.notSaved')))
-    }
+    }, [transport, showToast, t])
 
     const changeLanguage = (language) => {
       const next = language === 'zh' || language === 'en' ? language : 'auto'
@@ -966,7 +1419,7 @@ export function createDeliverablesPanel(React) {
       setOrganizerTab(tab)
     }
 
-    const saveOrganizerResult = async (value) => {
+    const saveOrganizerResult = React.useCallback(async (value) => {
       mutationVersionRef.current += 1
       setSnapshot((prev) => ({
         ...prev,
@@ -976,7 +1429,9 @@ export function createDeliverablesPanel(React) {
       updatePreference({ filter: 'all', directory: null })
       await loadList(true)
       showToast(t('organizer.saved'))
-    }
+    }, [loadList, showToast, t, updatePreference])
+
+    const closeOrganizer = React.useCallback(() => setOrganizerTab(null), [])
 
     const runPathAction = async (item, action) => {
       const key = `${action}:${item.path}`
@@ -1165,20 +1620,42 @@ export function createDeliverablesPanel(React) {
       try {
         const body = await transport.deleteOne(item.path, item.deleteToken)
         if (!body?.deleted) throw new Error(body?.message || body?.error || 'trash-failed')
+        mutationVersionRef.current += 1
         removedTokensRef.current.set(item.path, item.deleteToken)
         setSnapshot((prev) => {
           const items = prev.items.filter((entry) => entry.path !== item.path)
           return { ...prev, items, stats: prev.stats ? { ...prev.stats, shown: items.length } : null }
         })
-        if (preview?.path === item.path) setPreview(null)
-        if (forward?.item?.path === item.path) closeForward()
+        setSelected((current) => {
+          if (!current.has(item.path)) return current
+          const next = new Set(current)
+          next.delete(item.path)
+          return next
+        })
+        if (attachedPathsRef.current.has(item.path)) {
+          const nextAttached = new Set(attachedPathsRef.current)
+          nextAttached.delete(item.path)
+          attachedPathsRef.current = nextAttached
+          setAttachedPaths(nextAttached)
+          if (typeof transport.attachToChat === 'function') {
+            const remaining = snapshotRef.current.items.filter((entry) => entry.path !== item.path && nextAttached.has(entry.path))
+            void Promise.resolve(transport.attachToChat(remaining)).catch(() => {})
+          }
+        }
+        setPreview((current) => (current?.path === item.path ? null : current))
+        setForward((current) => {
+          if (current?.item?.path !== item.path) return current
+          forwardTokenRef.current += 1
+          return null
+        })
+        setRemovingForward(null)
         showToast(t('delete.done'))
-        void loadList()
+        void loadList(true)
       } catch (err) {
         if (err?.status === 409 || err?.status === 403) showToast(t('delete.changed'))
         else if (err?.status === 404) showToast(t('delete.missing'))
         else showToast(t('delete.failed', { message: err instanceof Error ? err.message : String(err) }))
-        void loadList()
+        void loadList(true)
       } finally {
         deletingRef.current.delete(item.path)
         setDeleting((current) => (current === item.path ? null : current))
@@ -1227,16 +1704,28 @@ export function createDeliverablesPanel(React) {
           if (next.delete(edit.item.path)) next.add(body.item.path)
           return next
         })
-        setAttachedPaths((current) => {
-          const next = new Set(current)
-          if (next.delete(edit.item.path)) next.add(body.item.path)
-          return next
+        if (attachedPathsRef.current.has(edit.item.path)) {
+          const nextAttached = new Set(attachedPathsRef.current)
+          nextAttached.delete(edit.item.path)
+          nextAttached.add(body.item.path)
+          attachedPathsRef.current = nextAttached
+          setAttachedPaths(nextAttached)
+          if (typeof transport.attachToChat === 'function') {
+            const list = snapshotRef.current.items
+              .map((entry) => (entry.path === edit.item.path ? body.item : entry))
+              .filter((entry) => nextAttached.has(entry.path))
+            void Promise.resolve(transport.attachToChat(list)).catch(() => {})
+          }
+        }
+        setPreview((current) => (current?.path === edit.item.path ? body.item : current))
+        setForward((current) => {
+          if (current?.item?.path !== edit.item.path) return current
+          forwardTokenRef.current += 1
+          return null
         })
-        if (preview?.path === edit.item.path) setPreview(body.item)
-        if (forward?.item?.path === edit.item.path) closeForward()
         if (renameRef.current === edit) cancelRename()
         showToast(t('rename.done'))
-        void loadList()
+        void loadList(true)
       } catch (err) {
         if (err?.code === 'name-exists') showToast(t('rename.exists'))
         else if (err?.code === 'bad-name') showToast(t('rename.invalid'))
@@ -1281,10 +1770,20 @@ export function createDeliverablesPanel(React) {
           }
         }
         if (successes.size > 0) {
+          mutationVersionRef.current += 1
           setSnapshot((prev) => {
             const items = prev.items.filter((item) => !successes.has(item.path))
             return { ...prev, items, stats: prev.stats ? { ...prev.stats, shown: items.length } : null }
           })
+          const nextAttached = new Set([...attachedPathsRef.current].filter((path) => !successes.has(path)))
+          if (nextAttached.size !== attachedPathsRef.current.size) {
+            attachedPathsRef.current = nextAttached
+            setAttachedPaths(nextAttached)
+            if (typeof transport.attachToChat === 'function') {
+              const remaining = snapshotRef.current.items.filter((entry) => !successes.has(entry.path) && nextAttached.has(entry.path))
+              void Promise.resolve(transport.attachToChat(remaining)).catch(() => {})
+            }
+          }
         }
         if (removed === files.length) {
           cancelSelection()
@@ -1300,10 +1799,14 @@ export function createDeliverablesPanel(React) {
         )
       } finally {
         setSelected((current) => new Set([...current].filter((path) => !successes.has(path))))
-        if (successes.has(preview?.path)) setPreview(null)
-        if (forward?.item?.path && successes.has(forward.item.path)) closeForward()
+        setPreview((current) => (current?.path && successes.has(current.path) ? null : current))
+        setForward((current) => {
+          if (!current?.item?.path || !successes.has(current.item.path)) return current
+          forwardTokenRef.current += 1
+          return null
+        })
         setBatchBusy(false)
-        void loadList()
+        void loadList(true)
       }
     }
 
@@ -1485,425 +1988,6 @@ export function createDeliverablesPanel(React) {
               symbol ? symbol.emoji : '…',
             )
           : null,
-      )
-    }
-
-    const OrganizerEditorModal = () => {
-      const [tab, setTab] = React.useState(organizerTab)
-      const [data, setData] = React.useState(null)
-      const [draft, setDraft] = React.useState(blankOrganizer)
-      const [phase, setPhase] = React.useState('loading')
-      const [error, setError] = React.useState(null)
-      const [newPath, setNewPath] = React.useState('')
-      const dialogRef = React.useRef(null)
-      const alive = React.useRef(true)
-      const busy = phase === 'saving'
-      const clone = (value) => JSON.parse(JSON.stringify(value))
-
-      const load = async () => {
-        setPhase('loading')
-        setError(null)
-        try {
-          const value = await transport.getOrganizer()
-          if (!value?.preferences) throw new Error('organizer.loadError')
-          if (!alive.current) return
-          setData(value)
-          setDraft(clone(value.preferences))
-          setNewPath('')
-          setPhase('ready')
-        } catch {
-          if (alive.current) {
-            setError(t('organizer.loadError'))
-            setPhase('error')
-          }
-        }
-      }
-
-      React.useEffect(() => {
-        alive.current = true
-        void load()
-        return () => { alive.current = false }
-      }, [])
-
-      React.useEffect(() => {
-        const previous = document.activeElement
-        dialogRef.current?.querySelector('[role="tab"][aria-selected="true"]')?.focus()
-        return () => {
-          if (previous?.isConnected) previous.focus?.()
-        }
-      }, [])
-
-      React.useEffect(() => {
-        const key = (event) => {
-          if (event.key === 'Escape') {
-            event.stopPropagation()
-            event.preventDefault()
-            if (!busy) setOrganizerTab(null)
-          }
-        }
-        window.addEventListener('keydown', key, true)
-        return () => window.removeEventListener('keydown', key, true)
-      }, [busy])
-
-      const edit = (action) => setDraft((current) => { const next = clone(current); action(next); return next })
-      const setName = (id, label) => edit((next) => {
-        next.categories.names = next.categories.names.filter((item) => item.id !== id).concat({ id, label })
-        const custom = next.categories.custom.find((item) => item.id === id)
-        if (custom) custom.name = label
-      })
-      const setDirectoryName = (path, label) => edit((next) => {
-        next.directories.names = next.directories.names.filter((item) => item.path !== path).concat({ path, label })
-      })
-      const addPath = () => {
-        const path = newPath.trim()
-        if (!path) return
-        edit((next) => { if (!next.directories.extra.includes(path)) next.directories.extra.push(path) })
-        setNewPath('')
-        setError(null)
-      }
-      const save = async () => {
-        if (phase !== 'ready' || !data) return
-        const preferences = clone(draft)
-        if (newPath.trim() && !preferences.directories.extra.includes(newPath.trim())) {
-          preferences.directories.extra.push(newPath.trim())
-        }
-        setPhase('saving')
-        setError(null)
-        try {
-          const value = await transport.saveOrganizer(preferences, data.revision)
-          await saveOrganizerResult(value)
-          if (alive.current) setOrganizerTab(null)
-        } catch (err) {
-          if (!alive.current) return
-          const code = err?.code || ''
-          const key =
-            code === 'organizer-conflict'
-              ? 'organizer.conflict'
-              : ['directory-unavailable', 'invalid-directory'].includes(code)
-                ? 'organizer.directoryError'
-                : ['invalid-category', 'empty-category-rule', 'invalid-extension'].includes(code)
-                  ? 'organizer.ruleError'
-                  : 'organizer.saveError'
-          setError(t(key, { path: err?.path || '' }))
-          setPhase('ready')
-        }
-      }
-
-      const editorFilters = categoryFilters(items, draft, activeLang, true)
-      const ranks = new Map(draft.directories.order.map((path, index) => [path, index]))
-      const known = new Map((data?.directories || []).map((root) => [root.path, root]))
-      const roots = [
-        ...(data?.directories || []).filter((root) => root.source !== 'manual'),
-        ...draft.directories.extra.map(
-          (path) =>
-            known.get(path) || {
-              path,
-              label: path.split(/[/\\]/).filter(Boolean).pop() || path,
-              source: 'manual',
-              available: true,
-            },
-        ),
-      ]
-        .filter((root, index, all) => all.findIndex((item) => item.path === root.path) === index)
-        .sort((a, b) => (ranks.get(a.path) ?? 100000) - (ranks.get(b.path) ?? 100000))
-      const dirty = data && (JSON.stringify(data.preferences) !== JSON.stringify(draft) || Boolean(newPath.trim()))
-      const reorderCategory = (id, delta) => edit((next) => {
-        next.categories.order = movedEntry(editorFilters.map((filter) => filter.key), id, delta)
-      })
-      const reorderDirectory = (path, delta) => edit((next) => {
-        next.directories.order = movedEntry(roots.map((root) => root.path), path, delta)
-      })
-      const iconButton = (name, label, action, disabled = false) =>
-        h('button', { type: 'button', className: 'rd-editor-icon', title: label, 'aria-label': label, disabled: busy || disabled, onClick: action }, h(Icon, { name, size: 14 }))
-
-      return h(
-        'div',
-        { className: 'rd-editor-backdrop', onPointerDown: (event) => { if (event.target === event.currentTarget && !busy) setOrganizerTab(null) } },
-        h(
-          GlassSurface,
-          {
-            variant: 'pane',
-            theme: resolvedTheme,
-            glassDisabled,
-            className: 'rd-editor',
-            role: 'dialog',
-            'aria-modal': 'true',
-            'aria-labelledby': 'rd-organizer-title',
-            ref: dialogRef,
-          },
-          h('div', { className: 'rd-editor-cap', 'aria-hidden': 'true' }),
-          h(
-            'header',
-            { className: 'rd-editor-head' },
-            h('span', { className: 'rd-editor-orb' }, h(Icon, { name: 'stack', size: 20 })),
-            h('div', { className: 'rd-editor-heading' }, h('h2', { id: 'rd-organizer-title' }, t('organizer.title')), h('p', null, t('organizer.subtitle'))),
-            iconButton('close', t('close'), () => setOrganizerTab(null)),
-          ),
-          h(
-            'div',
-            { className: 'rd-editor-navigation' },
-            h(GlassSegmentedTabs, {
-              key: 'organizer-tabs-' + resolvedTheme,
-              role: 'tablist',
-              'aria-label': t('organizer.title'),
-              size: 'sm',
-              glassDisabled,
-              value: tab,
-              onValueChange: (next) => { if (!busy) setTab(next) },
-              options: [
-                { value: 'categories', label: t('organizer.categories') },
-                { value: 'directories', label: t('organizer.directories') },
-              ],
-            }),
-            h('span', { className: 'rd-editor-auto' }, h(Icon, { name: 'spark', size: 12 }), t('organizer.autoOn')),
-          ),
-          h(
-            'div',
-            { className: 'rd-editor-body', role: 'tabpanel', 'aria-busy': busy },
-            phase === 'loading'
-              ? h('div', { className: 'rd-editor-loading', role: 'status' }, h('span', { className: 'rd-spinner' }), t('organizer.loading'))
-              : !data
-                ? h(
-                    'div',
-                    { className: 'rd-editor-loading', role: 'alert' },
-                    error,
-                    h(GlassButton, { variant: 'clear', size: 'sm', theme: resolvedTheme, glassDisabled, onClick: load }, t('retry')),
-                  )
-                : tab === 'categories'
-                  ? h(
-                      React.Fragment,
-                      null,
-                      h('div', { className: 'rd-editor-intro' }, h('h3', null, t('organizer.autoCategories')), h('p', null, t('organizer.categoryHint'))),
-                      h(
-                        'div',
-                        { className: 'rd-editor-cards' },
-                        editorFilters.map((filter, index) => {
-                          const name = draft.categories.names.find((item) => item.id === filter.key)?.label ?? filter.label
-                          return h(
-                            'div',
-                            { className: 'rd-editor-card', key: filter.key },
-                            h(
-                              'div',
-                              { className: 'rd-editor-card-row' },
-                              h('span', { className: 'rd-editor-type', style: { '--rd-hue': KIND_COLOR[filter.key] || KIND_COLOR.other } }, filter.custom ? '＋' : KIND_CODE[filter.key] || 'ALL'),
-                              h(
-                                'div',
-                                { className: 'rd-editor-card-main' },
-                                h('input', { type: 'text', className: 'rd-editor-name', maxLength: 48, disabled: busy, value: name, 'aria-label': `${t('organizer.categoryName')} — ${filter.key}`, onChange: (event) => setName(filter.key, event.target.value) }),
-                                h('span', { className: 'rd-editor-caption' }, t(filter.custom ? 'organizer.custom' : 'organizer.automatic'), ' · ', t('footer.count', { n: filter.count })),
-                              ),
-                              h(
-                                'div',
-                                { className: 'rd-editor-toggle-label' },
-                                h(GlassSwitch, {
-                                  size: 'sm',
-                                  glassDisabled,
-                                  disabled: busy || filter.key === 'all',
-                                  checked: !draft.categories.hidden.includes(filter.key),
-                                  'aria-label': `${t('organizer.showCategory')} — ${filter.key}`,
-                                  onChange: (checked) =>
-                                    edit((next) => {
-                                      next.categories.hidden = next.categories.hidden.filter((id) => id !== filter.key)
-                                      if (!checked) next.categories.hidden.push(filter.key)
-                                    }),
-                                }),
-                              ),
-                              h(
-                                'div',
-                                { className: 'rd-editor-order' },
-                                iconButton('up', `${t('organizer.up')} — ${filter.key}`, () => reorderCategory(filter.key, -1), index === 0),
-                                iconButton('chevronDown', `${t('organizer.down')} — ${filter.key}`, () => reorderCategory(filter.key, 1), index === editorFilters.length - 1),
-                              ),
-                            ),
-                            filter.custom
-                              ? h(
-                                  'div',
-                                  { className: 'rd-editor-rules' },
-                                  h(
-                                    'label',
-                                    null,
-                                    t('organizer.extensions'),
-                                    h('input', {
-                                      type: 'text',
-                                      className: 'rd-editor-field',
-                                      disabled: busy,
-                                      value: filter.custom.extensionsText ?? filter.custom.extensions.join(', '),
-                                      placeholder: 'pdf, docx',
-                                      onChange: (event) =>
-                                        edit((next) => {
-                                          const custom = next.categories.custom.find((item) => item.id === filter.key)
-                                          custom.extensionsText = event.target.value
-                                          custom.extensions = event.target.value.split(/[,，\s]+/).map((ext) => ext.replace(/^\./, '').toLowerCase()).filter(Boolean)
-                                        }),
-                                    }),
-                                  ),
-                                  h(
-                                    'label',
-                                    null,
-                                    t('organizer.contains'),
-                                    h('input', {
-                                      type: 'text',
-                                      className: 'rd-editor-field',
-                                      disabled: busy,
-                                      value: filter.custom.contains,
-                                      maxLength: 120,
-                                      onChange: (event) => edit((next) => { next.categories.custom.find((item) => item.id === filter.key).contains = event.target.value }),
-                                    }),
-                                  ),
-                                  h(
-                                    'button',
-                                    {
-                                      type: 'button',
-                                      className: 'rd-link',
-                                      disabled: busy,
-                                      onClick: () =>
-                                        edit((next) => {
-                                          next.categories.custom = next.categories.custom.filter((item) => item.id !== filter.key)
-                                          next.categories.names = next.categories.names.filter((item) => item.id !== filter.key)
-                                          next.categories.order = next.categories.order.filter((id) => id !== filter.key)
-                                          next.categories.hidden = next.categories.hidden.filter((id) => id !== filter.key)
-                                        }),
-                                    },
-                                    t('organizer.removeCategory'),
-                                  ),
-                                )
-                              : null,
-                          )
-                        }),
-                      ),
-                      h(
-                        'button',
-                        {
-                          type: 'button',
-                          className: 'rd-editor-add',
-                          disabled: busy,
-                          onClick: () =>
-                            edit((next) => {
-                              next.categories.custom.push({
-                                id: `custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
-                                name: t('organizer.newCategory'),
-                                extensions: ['pdf'],
-                                contains: '',
-                              })
-                            }),
-                        },
-                        '+ ',
-                        t('organizer.addCategory'),
-                      ),
-                    )
-                  : h(
-                      React.Fragment,
-                      null,
-                      h('div', { className: 'rd-editor-intro' }, h('h3', null, t('organizer.autoDirectories')), h('p', null, t('organizer.directoryHint'))),
-                      h(
-                        'div',
-                        { className: 'rd-editor-cards' },
-                        roots.map((root, index) => {
-                          const name = draft.directories.names.find((item) => item.path === root.path)?.label ?? root.autoLabel ?? root.label
-                          const inherited = draft.directories.disabled.some((path) => path !== root.path && inDirectory({ path: root.path }, path))
-                          const enabled = !root.profileBlocked && !inherited && !draft.directories.disabled.includes(root.path)
-                          return h(
-                            'div',
-                            { className: 'rd-editor-card', key: root.path },
-                            h(
-                              'div',
-                              { className: 'rd-editor-card-row' },
-                              h('span', { className: 'rd-editor-type' }, h(Icon, { name: 'folder', size: 17 })),
-                              h(
-                                'div',
-                                { className: 'rd-editor-card-main' },
-                                h('input', { type: 'text', className: 'rd-editor-name', maxLength: 64, disabled: busy, value: name, onChange: (event) => setDirectoryName(root.path, event.target.value) }),
-                                h('span', { className: 'rd-editor-caption' }, t(root.source === 'manual' ? 'organizer.manual' : 'organizer.automatic'), root.available === false ? ` · ${t('organizer.unavailable')}` : '', inherited ? ` · ${t('organizer.parentDisabled')}` : ''),
-                              ),
-                              h(
-                                'div',
-                                { className: 'rd-editor-toggle-label' },
-                                h(GlassSwitch, {
-                                  size: 'sm',
-                                  glassDisabled,
-                                  disabled: busy || inherited || root.profileBlocked,
-                                  checked: enabled,
-                                  'aria-label': `${t('organizer.collect')} — ${name}`,
-                                  onChange: (checked) =>
-                                    edit((next) => {
-                                      next.directories.disabled = next.directories.disabled.filter((path) => path !== root.path)
-                                      if (!checked) next.directories.disabled.push(root.path)
-                                    }),
-                                }),
-                              ),
-                              h(
-                                'div',
-                                { className: 'rd-editor-order' },
-                                iconButton('up', `${t('organizer.up')} — ${root.path}`, () => reorderDirectory(root.path, -1), index === 0),
-                                iconButton('chevronDown', `${t('organizer.down')} — ${root.path}`, () => reorderDirectory(root.path, 1), index === roots.length - 1),
-                              ),
-                            ),
-                            h('p', { className: 'rd-editor-path' }, root.path),
-                            root.source === 'manual'
-                              ? h(
-                                  'button',
-                                  {
-                                    type: 'button',
-                                    className: 'rd-link',
-                                    disabled: busy,
-                                    onClick: () =>
-                                      edit((next) => {
-                                        next.directories.extra = next.directories.extra.filter((path) => path !== root.path)
-                                        next.directories.names = next.directories.names.filter((item) => item.path !== root.path)
-                                        next.directories.disabled = next.directories.disabled.filter((path) => path !== root.path)
-                                      }),
-                                  },
-                                  t('organizer.removeDirectory'),
-                                )
-                              : null,
-                          )
-                        }),
-                      ),
-                      roots.length === 0 ? h('p', { className: 'rd-editor-note' }, t('organizer.noDirectories')) : null,
-                      h(
-                        'label',
-                        { className: 'rd-editor-path-add' },
-                        t('organizer.addDirectory'),
-                        h(
-                          'span',
-                          { className: 'rd-editor-path-form' },
-                          h('input', {
-                            type: 'text',
-                            className: 'rd-editor-field',
-                            disabled: busy,
-                            value: newPath,
-                            placeholder: t('organizer.directoryPlaceholder'),
-                            onChange: (event) => setNewPath(event.target.value),
-                            onKeyDown: (event) => { if (event.key === 'Enter') { event.preventDefault(); addPath() } },
-                          }),
-                          h(GlassButton, { variant: 'clear', size: 'sm', theme: resolvedTheme, glassDisabled, disabled: busy || !newPath.trim(), onClick: addPath }, t('organizer.add')),
-                        ),
-                      ),
-                      h('p', { className: 'rd-editor-note' }, t('organizer.filesSafe')),
-                    ),
-          ),
-          error && data ? h('div', { className: 'rd-editor-error', role: 'alert' }, error, h('button', { type: 'button', className: 'rd-link', disabled: busy, onClick: load }, t('organizer.reload'))) : null,
-          h(
-            'footer',
-            { className: 'rd-editor-footer' },
-            h('span', { className: 'rd-editor-save-state', role: 'status' }, t(busy ? 'organizer.saving' : dirty ? 'organizer.unsaved' : 'organizer.autoHint')),
-            h('button', { type: 'button', className: 'rd-link', disabled: busy || !data, onClick: () => { setDraft(blankOrganizer()); setNewPath(''); setError(null) } }, t('organizer.reset')),
-            h(GlassButton, { variant: 'clear', size: 'sm', theme: resolvedTheme, glassDisabled, disabled: busy, onClick: () => setOrganizerTab(null) }, t('organizer.cancel')),
-            h(
-              GlassButton,
-              {
-                variant: 'tinted',
-                size: 'sm',
-                theme: resolvedTheme,
-                glassDisabled,
-                disabled: phase !== 'ready' || !data,
-                icon: busy ? h('span', { className: 'rd-spinner sm' }) : h(Icon, { name: 'check', size: 13 }),
-                onClick: save,
-              },
-              t(busy ? 'organizer.saving' : 'organizer.save'),
-            ),
-          ),
-        ),
       )
     }
 
@@ -2145,7 +2229,8 @@ export function createDeliverablesPanel(React) {
                     ref: (node) => {
                       if (node && document.activeElement !== node && !renaming.busy) {
                         node.focus()
-                        node.setSelectionRange(0, Math.max(1, node.value.lastIndexOf('.')))
+                        const dot = node.value.lastIndexOf('.')
+                        node.setSelectionRange(0, dot > 0 ? dot : node.value.length)
                       }
                     },
                     onChange: (event) => {
@@ -2503,7 +2588,7 @@ export function createDeliverablesPanel(React) {
       const day = dayKeyOf(item.mtime)
       if (ui.showTime && day !== lastDay) {
         lastDay = day
-        rows.push(h('div', { className: 'rd-day', key: `day-${day}` }, dayLabel(item.mtime, nowTick, activeLang)))
+        rows.push(h('div', { className: 'rd-day', key: `day-${day}-${index}` }, dayLabel(item.mtime, nowTick, activeLang)))
       }
       rows.push(renderRow(item, index))
     }
@@ -2939,7 +3024,19 @@ export function createDeliverablesPanel(React) {
           )
         : null,
       preview !== null && !isSplitWorkbench ? renderPreviewModal(preview) : null,
-      organizerTab !== null ? h(OrganizerEditorModal) : null,
+      organizerTab !== null
+        ? h(OrganizerEditorModal, {
+            initialTab: organizerTab,
+            items,
+            transport,
+            activeLang,
+            resolvedTheme,
+            glassDisabled,
+            t,
+            onClose: closeOrganizer,
+            onSaved: saveOrganizerResult,
+          })
+        : null,
       isFloating && preview === null && organizerTab === null
         ? h(
             'div',

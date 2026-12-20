@@ -583,3 +583,16 @@ test('prefs route seeds defaults, persists theme, material and floating geometry
   assert.equal(stored.version, 1)
   assert.equal(stored.prefs.language, 'zh')
 })
+
+test('list route honors ?force=1 by bypassing list and scan caches', async (t) => {
+  const f = await fixture(t, {}, { cacheMs: 60000 })
+  const route = f.routes.get('/api/recent-deliverables.list')
+  const first = await (await route(new Request('http://localhost/api/recent-deliverables.list'))).json()
+  const count = first.items.length
+  await writeFile(join(f.root, 'fresh-force.md'), 'hello')
+  const cached = await (await route(new Request('http://localhost/api/recent-deliverables.list'))).json()
+  assert.equal(cached.items.length, count)
+  const forced = await (await route(new Request('http://localhost/api/recent-deliverables.list?force=1'))).json()
+  assert.equal(forced.items.length, count + 1)
+  assert.ok(forced.items.some((item) => item.name === 'fresh-force.md'))
+})

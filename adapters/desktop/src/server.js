@@ -46,7 +46,13 @@ function parseCookies(header) {
   for (const part of header.split(';')) {
     const idx = part.indexOf('=')
     if (idx <= 0) continue
-    out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim())
+    const key = part.slice(0, idx).trim()
+    const rawValue = part.slice(idx + 1).trim()
+    try {
+      out[key] = decodeURIComponent(rawValue)
+    } catch {
+      out[key] = rawValue
+    }
   }
   return out
 }
@@ -166,8 +172,22 @@ export async function startDesktopServer({
           headers['content-security-policy'] =
             "sandbox allow-scripts allow-popups allow-forms allow-modals; default-src 'none'; img-src data: blob: https: http:; style-src 'unsafe-inline'; font-src data:; media-src data: blob: https:; script-src 'unsafe-inline' https:"
         }
-        res.writeHead(200, headers)
-        createReadStream(resolved.path).pipe(res)
+        const stream = createReadStream(resolved.path)
+        const onClose = () => stream.destroy()
+        res.once('close', onClose)
+        stream.once('open', () => {
+          if (res.destroyed || res.writableEnded) {
+            stream.destroy()
+            return
+          }
+          res.writeHead(200, headers)
+          stream.pipe(res)
+        })
+        stream.once('error', () => {
+          res.off('close', onClose)
+          if (!res.headersSent) sendJson(res, 404, { error: 'not-found' })
+          else res.destroy()
+        })
         return
       }
 

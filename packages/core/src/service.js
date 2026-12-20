@@ -485,8 +485,11 @@ export function createDeliverablesService({
     dataDir,
 
     async list({ force = false } = {}) {
-      if (force) state.list = { at: 0, value: null }
-      else if (activityFile) {
+      if (force) {
+        state.revision += 1
+        state.list = { at: 0, value: null }
+        state.files.at = 0
+      } else if (activityFile) {
         const actStat = await stat(activityFile).catch(() => null)
         if (actStat && actStat.mtimeMs !== state.activityMtimeMs) {
           state.activityMtimeMs = actStat.mtimeMs

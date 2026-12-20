@@ -25,7 +25,14 @@ export function jsx(type, props, key) {
   const next = props ? (key !== undefined ? { ...props, key } : props) : (key !== undefined ? { key } : null)
   return React.createElement(type, next)
 }
-export const jsxs = jsx
+export function jsxs(type, props, key) {
+  if (props && Array.isArray(props.children)) {
+    const { children, ...rest } = props
+    const next = key !== undefined ? { ...rest, key } : rest
+    return React.createElement(type, next, ...children)
+  }
+  return jsx(type, props, key)
+}
 export const jsxDEV = jsx
 `
 

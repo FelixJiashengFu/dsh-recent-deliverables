@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.9.1 — 2026-12-19
+
+- **DSH window drag fix** (`8ce5400`, now shipped in a Release): declare `data-window-drag-exclude="true"` on `.rd-root` and `-webkit-app-region:no-drag` on `.rd-root, .rd-root *` so DSH 0.2.2-rc.1 no longer lets the macOS window drag band swallow pointer clicks on the floating pill or panel.
+- **Filter mode persistence fix**: explicit `filterMode` (`'categories'` / `'directories'`) now takes precedence over legacy `organizerMode` in both `packages/core/src/prefs-store.js` and `packages/ui/src/helpers.js`, fixing the bug where switching back from Directories to Categories reverted after reload.
+- **Organizer modal stability**: hoist `OrganizerEditorModal` out of `DeliverablesPanel`'s render body so background polls, clock ticks, weather updates, and toasts no longer unmount the modal and wipe unsaved edits.
+- **Force refresh end-to-end**: forward `force=1` from `createHttpTransport.list`, bypass list and filesystem scan caches on `?force=1` in both DSH (`index.js`) and `DeliverablesService.list({ force: true })`, and queue a forced follow-up reload in `panel.js` when a load is already in flight.
+- **Collapsed polling & lifecycle hygiene**: pause clock and weather timers while the floating panel is collapsed (restoring v1.5.0 behavior), keep weather state in a ref to prevent interval/listener churn, and guard async list/weather callbacks after unmount.
+- **Delete/rename state consistency**: prune deleted files from `attachedPaths` and `selected` (syncing `attachToChat` on delete/rename), use functional updaters for `preview` and `forward` to avoid stale closures, bump `mutationVersionRef` on deletes, select full names for extensionless/dotfiles during inline rename, and make day divider keys unique even during non-monotonic rename transitions.
+- **React JSX shim & IM routes**: spread static sibling `children` in `jsxs` inside `scripts/build-dsh-client.mjs` (eliminating all 9 React `key` warnings in `client.js`), and add a leading `/` to `IM_API_URL` and `IM_REMOVE_URL` in `adapters/dsh/src/forward.js`.
+- **Custom category matching & Desktop Companion robustness**: fix `matchesCategory` so extensionless files (`README`) and dotfiles (`.env`) are not misclassified as extensions; guard `decodeURIComponent` in Desktop Companion `parseCookies` and attach `open`/`error`/`close` handlers to file download streams.
+
 ## 1.9.0 — 2026-12-08
 
 - Bring the Apple Liquid Glass UI (WebGL2 refraction, damped-spring controls, `GlassLens` segmented tabs, droplet search) to the **DeepSeek Harness** floating panel. The root `client.js` is now generated from `adapters/dsh/src/client-entry.js` and the shared `packages/ui` by `npm run build:dsh` (also part of `npm run build:all`); it only requires `react` from the host.

@@ -72,7 +72,7 @@ export function createHttpTransport(baseUrl = '', authToken = '', options = {}) 
   }
 
   return {
-    list: () => requestJson('api/recent-deliverables.list'),
+    list: ({ force } = {}) => requestJson(force ? 'api/recent-deliverables.list?force=1' : 'api/recent-deliverables.list'),
     getFileUrl: (path) =>
       `${url('api/recent-deliverables.file')}?path=${encodeURIComponent(path)}${authToken ? `&token=${encodeURIComponent(authToken)}` : ''}`,
     open: async (path, action = 'open') => {

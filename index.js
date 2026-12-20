@@ -268,9 +268,19 @@ function json(body, status = 200, extraHeaders = {}) {
  * @returns the JSON response.
  */
 async function listResponse(ctx, state, request) {
+  let forced = false
+  try {
+    forced = new URL(request.url).searchParams.get('force') === '1'
+  } catch {}
   for (;;) {
     const cached = state.list.value
-    if (cached !== null && Date.now() - state.list.at < state.options.cacheMs) return json(cached)
+    if (!forced && cached !== null && Date.now() - state.list.at < state.options.cacheMs) return json(cached)
+    if (forced) {
+      forced = false
+      state.revision += 1
+      state.list = { at: 0, value: null }
+      state.files.at = 0
+    }
     const building = state.building ?? (state.building = buildList(ctx, state))
     try {
       const built = await building

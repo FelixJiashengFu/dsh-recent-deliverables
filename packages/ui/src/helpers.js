@@ -139,7 +139,14 @@ export function normalizeUiState(value) {
   return {
     collapsed: parsed.collapsed === true,
     filter: allowed ? filter : 'all',
-    filterMode: parsed.filterMode === 'directories' || parsed.organizerMode === 'directory' ? 'directories' : 'categories',
+    filterMode:
+      parsed.filterMode === 'directories'
+        ? 'directories'
+        : parsed.filterMode === 'categories'
+          ? 'categories'
+          : parsed.organizerMode === 'directory'
+            ? 'directories'
+            : 'categories',
     directory: typeof parsed.directory === 'string' ? parsed.directory.slice(0, 4096) : null,
     right: Number.isFinite(parsed.right) ? parsed.right : null,
     top: Number.isFinite(parsed.top) ? parsed.top : null,
@@ -232,7 +239,14 @@ export function matchesCategory(item, filter) {
   if (!filter || filter.key === 'all') return true
   if (filter.key === 'present') return item.origin === 'present'
   if (!filter.custom) return item.kind === filter.key
-  const ext = String(item.ext || item.name?.split('.').pop() || '').toLowerCase()
+  let ext = ''
+  if (typeof item.ext === 'string') {
+    ext = item.ext.toLowerCase()
+  } else {
+    const name = String(item.name || '')
+    const dot = name.lastIndexOf('.')
+    if (dot > 0 && dot < name.length - 1) ext = name.slice(dot + 1).toLowerCase()
+  }
   return (
     (!filter.custom.extensions.length || filter.custom.extensions.includes(ext)) &&
     (!filter.custom.contains || String(item.name || '').toLowerCase().includes(filter.custom.contains.toLowerCase()))

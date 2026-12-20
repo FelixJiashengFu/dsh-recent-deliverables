@@ -6,8 +6,8 @@
  * the chat's Session asking the assistant to announce it with `present`.
  */
 
-export const IM_API_URL = 'api/dsh-im-connect/channels'
-export const IM_REMOVE_URL = 'api/dsh-im-connect/sessions/remove'
+export const IM_API_URL = '/api/dsh-im-connect/channels'
+export const IM_REMOVE_URL = '/api/dsh-im-connect/sessions/remove'
 
 export const PLATFORM_IDS = ['weixin', 'wecom', 'qq', 'feishu', 'lark', 'dingtalk', 'telegram', 'discord', 'slack']
 

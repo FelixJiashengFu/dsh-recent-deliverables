@@ -208,4 +208,26 @@ test('prefs-store normalizes and persists full UI preferences and migrates legac
   const store2 = createPrefsStore(file)
   const loaded = await store2.get()
   assert.deepEqual(loaded, saved)
+
+  // Explicit filterMode must win over legacy organizerMode persisted from directories mode.
+  const backToCategories = await store2.save({ filterMode: 'categories' })
+  assert.equal(backToCategories.filterMode, 'categories')
+  assert.equal(backToCategories.organizerMode, 'category')
+})
+
+test('DeliverablesService list({ force: true }) bypasses filesystem scan cache', async (t) => {
+  const base = await mkdtemp(join(tmpdir(), 'rd-force-'))
+  t.after(() => rm(base, { recursive: true, force: true }))
+  const ws = join(base, 'ws')
+  await mkdir(ws)
+  await writeFile(join(ws, 'one.md'), '1')
+  const service = createDeliverablesService({
+    config: { cacheMs: 60000 },
+    dataDir: join(base, 'data'),
+    hostAdapter: { getAutoRoots: async () => [{ path: ws, label: 'WS' }] },
+  })
+  assert.equal((await service.list()).items.length, 1)
+  await writeFile(join(ws, 'two.md'), '2')
+  assert.equal((await service.list()).items.length, 1)
+  assert.equal((await service.list({ force: true })).items.length, 2)
 })

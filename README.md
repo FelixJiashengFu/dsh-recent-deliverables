@@ -2,7 +2,7 @@
 
 **做出来的文件，都在手边。** 一个基于 **Apple Liquid Glass（WebGL2 + 弹簧物理）** 打造的多平台成品工作台与悬浮面板，覆盖 **Antigravity、Claude（Desktop / Cowork / Code）、Qoder、VS Code / Cursor / Trae、独立桌面伴侣窗与 DeepSeek Harness (DSH)**，集中查看 PDF、网页、Office、图片与文本，支持实时分栏预览、直接改名、分类整理、附带进对话或一键用系统应用打开。
 
-![Recent Deliverables 1.9.0：Apple Liquid Glass 质感、Antigravity 深度适配与多平台分栏工作台](https://raw.githubusercontent.com/FelixJiashengFu/dsh-recent-deliverables/main/docs/images/hero.png)
+![Recent Deliverables 1.9.1：Apple Liquid Glass 质感、Antigravity 深度适配与多平台分栏工作台](https://raw.githubusercontent.com/FelixJiashengFu/dsh-recent-deliverables/main/docs/images/hero.png)
 
 [下载最新版](https://github.com/FelixJiashengFu/dsh-recent-deliverables/releases/latest) · [安装说明](./INSTALL.md) · [多平台适配指南](./docs/MULTI_PLATFORM.md) · [更新记录](./CHANGELOG.md) · [English](#english)
 
@@ -13,7 +13,7 @@
 - **Antigravity**：`adapters/antigravity-plugin`（1.8.0 深度适配：`aux_pane` 右侧边栏 + `global` 全局分栏预览工作台、`Antigravity Artifacts` 自动归并、`present_deliverable` 显式交付、多文件附带进对话与 `hooks.json` 生命周期自动追踪）
 - **Claude Desktop / Cowork / Code**：`adapters/claude`（`.mcpb` Desktop 扩展包与 `claude-plugin` 命令行插件；桌面端交互式 UI，纯终端自动降级文本清单）
 - **Qoder**：`adapters/qoder-plugin`（原生本地插件 `recent-deliverables@local` + MCP 服务端）
-- **VS Code / Cursor / Antigravity IDE / Trae**：`adapters/vscode`（`recent-deliverables-1.9.0.vsix` 侧边栏 Webview + 状态栏计数胶囊）
+- **VS Code / Cursor / Antigravity IDE / Trae**：`adapters/vscode`（`recent-deliverables-1.9.1.vsix` 侧边栏 Webview + 状态栏计数胶囊）
 - **独立桌面悬浮窗（QoderWork / 通用）**：`adapters/desktop`（`127.0.0.1` 随机令牌鉴权服务 + Edge/Chrome `--app` 置顶独立窗口，支持平铺 / 悬浮胶囊切换）
 - **DeepSeek Harness (DSH)**：根目录 `index.js`、`client.js`、`cordis.patch.yml` 保持向后兼容；1.9.0 起浮动面板同样使用 Apple Liquid Glass
 
@@ -134,8 +134,8 @@
 
 支持 **Windows、macOS 与 Linux**（依赖 `trash` 调用系统回收站 / 废纸篓，需 Node.js **18.17.0+**）：
 
-- **Antigravity / Claude Desktop / Qoder / VS Code / 独立桌面**：从 [GitHub Releases](https://github.com/FelixJiashengFu/dsh-recent-deliverables/releases/latest) 获取 `recent-deliverables.mcpb` 或 `recent-deliverables-1.9.0.vsix`，或按 [多平台适配指南](./docs/MULTI_PLATFORM.md) 构建与本地同步（Antigravity 仓库已包含 `node scripts/build-all.mjs` 一键同步至 `~/.gemini/config/plugins/recent-deliverables/`）。
-- **DeepSeek Harness (DSH)**：从 [GitHub Releases](https://github.com/FelixJiashengFu/dsh-recent-deliverables/releases/latest) 下载 `dsh-recent-deliverables-1.9.0.tgz`，通过 `dsh plugin add` CLI 或解压至本地目录安装，详见 [INSTALL.md](./INSTALL.md)。若 npm 注册表尚未同步最新版，请优先使用 GitHub Releases 包；升级 DSH 插件后需**完全退出并重新打开 DSH**。
+- **Antigravity / Claude Desktop / Qoder / VS Code / 独立桌面**：从 [GitHub Releases](https://github.com/FelixJiashengFu/dsh-recent-deliverables/releases/latest) 获取 `recent-deliverables.mcpb` 或 `recent-deliverables-1.9.1.vsix`，或按 [多平台适配指南](./docs/MULTI_PLATFORM.md) 构建与本地同步（Antigravity 仓库已包含 `node scripts/build-all.mjs` 一键同步至 `~/.gemini/config/plugins/recent-deliverables/`）。
+- **DeepSeek Harness (DSH)**：从 [GitHub Releases](https://github.com/FelixJiashengFu/dsh-recent-deliverables/releases/latest) 下载 `dsh-recent-deliverables-1.9.1.tgz`，通过 `dsh plugin add` CLI 或解压至本地目录安装，详见 [INSTALL.md](./INSTALL.md)。若 npm 注册表尚未同步最新版，请优先使用 GitHub Releases 包；升级 DSH 插件后需**完全退出并重新打开 DSH**。
 
 ## 数据与计数范围
 
@@ -249,7 +249,7 @@ npm pack --dry-run
 
 **Recent Deliverables** keeps files produced by AI coding agents and research workflows within reach — now refactored around a shared core (`packages/core`), shared React / Apple Liquid Glass UI (`packages/ui`), and native adapters for **Antigravity**, **Claude (Desktop / Cowork / Code)**, **Qoder**, **VS Code / Cursor / Antigravity IDE / Trae**, **Standalone Desktop Companion**, and **DeepSeek Harness (DSH)**.
 
-Version **1.9.0** brings the same Liquid Glass UI to the **DeepSeek Harness floating panel** (live WebGL2 refraction over the DSH window, Follow-Host / Light / Dark themes, Liquid / Frosted material, server-side preference storage with automatic migration, IM Assistant forwarding intact). Version **1.8.0** redesigned the interface with a real **WebGL2 refraction & damped-spring physics engine** (adapted from `liquidglass.onemorethink.dev`, MIT): segmented lens controls, spring-animated switches & checkboxes, a pill search bar with a budding droplet clear control, translucent Light / Dark themes plus a Frosted Glass mode, and responsive layouts that switch seamlessly from compact side-pane sheets (`< 780px`) to a **Global Split Workbench (`>= 780px`)** with inline sandboxed HTML/SVG/PDF/Markdown previews. For **Antigravity**, session-scoped `brain/<uuid>` folders collapse into a single `Antigravity Artifacts` root, internal `scratch` / `tempmediaStorage` noise is filtered out, `hooks.json` covers `apply_edits`, `create_pdf`, exports, image generation, and `Stop`, `activity.json` changes trigger immediate cache invalidation, and agents can register highlighted outputs with `present_deliverable`, attach multiple deliverables to the next chat turn, or trigger AI `Summarize` / `Review` / `New chat` actions.
+Version **1.9.1** ships the DSH macOS window-drag exclusion fix (`data-window-drag-exclude` / `-webkit-app-region:no-drag`) along with stability fixes across shared UI, core, DSH, and Desktop Companion (fixing `filterMode` switching back to Categories, hoisting `OrganizerEditorModal` so background polls never wipe edits, end-to-end `?force=1` refresh, pausing clock/weather timers when collapsed, pruning deleted/renamed chat attachments, eliminating React `key` warnings in `client.js`, custom category matching for extensionless/dotfiles, leading-slash IM routes, and Desktop cookie/stream error handling). Version **1.9.0** brings the same Liquid Glass UI to the **DeepSeek Harness floating panel** (live WebGL2 refraction over the DSH window, Follow-Host / Light / Dark themes, Liquid / Frosted material, server-side preference storage with automatic migration, IM Assistant forwarding intact). Version **1.8.0** redesigned the interface with a real **WebGL2 refraction & damped-spring physics engine** (adapted from `liquidglass.onemorethink.dev`, MIT): segmented lens controls, spring-animated switches & checkboxes, a pill search bar with a budding droplet clear control, translucent Light / Dark themes plus a Frosted Glass mode, and responsive layouts that switch seamlessly from compact side-pane sheets (`< 780px`) to a **Global Split Workbench (`>= 780px`)** with inline sandboxed HTML/SVG/PDF/Markdown previews. For **Antigravity**, session-scoped `brain/<uuid>` folders collapse into a single `Antigravity Artifacts` root, internal `scratch` / `tempmediaStorage` noise is filtered out, `hooks.json` covers `apply_edits`, `create_pdf`, exports, image generation, and `Stop`, `activity.json` changes trigger immediate cache invalidation, and agents can register highlighted outputs with `present_deliverable`, attach multiple deliverables to the next chat turn, or trigger AI `Summarize` / `Review` / `New chat` actions.
 
 Earlier capabilities remain intact across platforms: automatic file categories with custom extension/filename rules, automatically discovered and manually editable collection folders stored atomically in `organizer.json`, full UI preference persistence in `ui-prefs.json`, drag-to-select batch OS trash (`trash`) with heart bubbles, exclusive collision-safe inline rename tracked in `renames.json`, eight-handle floating resize, offline local timezone clock, optional approximate-IP Open-Meteo weather (non-commercial free API terms apply), first-100 batched row rendering, and bilingual Chinese/English localization.
 

@@ -35,9 +35,13 @@ export function normalizeUiPrefs(raw, defaults = {}) {
   const collapsed = typeof src.collapsed === 'boolean' ? src.collapsed : base.collapsed === true
   const filter = typeof src.filter === 'string' && src.filter.length <= 96 ? src.filter : base.filter
   const filterMode =
-    src.filterMode === 'directories' || src.organizerMode === 'directory'
+    src.filterMode === 'directories'
       ? 'directories'
-      : 'categories'
+      : src.filterMode === 'categories'
+        ? 'categories'
+        : src.organizerMode === 'directory'
+          ? 'directories'
+          : 'categories'
   const organizerMode = filterMode === 'directories' ? 'directory' : 'category'
   const directory =
     typeof src.directory === 'string' && src.directory.trim().length > 0

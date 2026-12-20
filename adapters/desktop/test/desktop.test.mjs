@@ -20,9 +20,13 @@ test('Desktop Companion server authenticates requests and serves deliverables RE
   })
   t.after(() => instance.close())
 
-  // Unauthenticated requests must be rejected.
+  // Unauthenticated requests must be rejected, including malformed cookie encodings.
   const unauth = await fetch(`${instance.baseUrl}/api/recent-deliverables.list`)
   assert.equal(unauth.status, 401)
+  const badCookie = await fetch(`${instance.baseUrl}/api/recent-deliverables.list`, {
+    headers: { cookie: 'other=%E0%A4%A; rd_session=bad%' },
+  })
+  assert.equal(badCookie.status, 401)
 
   const headers = { 'x-rd-token': instance.token }
 
