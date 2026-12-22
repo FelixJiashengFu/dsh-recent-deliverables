@@ -32,10 +32,20 @@ export function useGlassCanvas(spec: GlassViewSpec) {
     }
   }, [])
 
-  // Any React render (new props, theme, size) repaints once.
+  // Repaint only when visual primitive fields in `spec` change, never on unrelated parent renders.
+  const prevSigRef = useRef<string | null>(null)
+  let sig = ''
+  try {
+    sig = JSON.stringify(spec, (_key, value) => (typeof value === 'function' ? undefined : value))
+  } catch {
+    sig = ''
+  }
   useEffect(() => {
-    handle.current?.invalidate()
-  })
+    if (prevSigRef.current === null || prevSigRef.current !== sig) {
+      prevSigRef.current = sig
+      handle.current?.invalidate()
+    }
+  }, [sig])
 
   const invalidate = useCallback(() => handle.current?.invalidate(), [])
   /** Running totals of GPU passes for this canvas (zero until the renderer is up). */

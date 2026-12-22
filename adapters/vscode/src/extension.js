@@ -4,8 +4,9 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { createDeliverablesService } from '../../../packages/core/src/service.js'
-import { recordActivity } from '../../../packages/core/src/activity-store.js'
-import { kindOfPath } from '../../../packages/core/src/logic.js'
+import { recordActivity, removeActivityPath, migrateActivityPath } from '../../../packages/core/src/activity-store.js'
+import { basenameOf, isJunkFileName, isSkippedDirName, kindOfPath } from '../../../packages/core/src/logic.js'
+import { sep } from 'node:path'
 
 function getWebviewHtml(webview, extensionUri, hostLocale) {
   const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'dist', 'webview.js'))
@@ -72,6 +73,7 @@ export function activate(context) {
     },
   })
 
+  const isZh = String(vscode.env.language || '').toLowerCase().startsWith('zh')
   const statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 50)
   statusItem.command = 'recentDeliverables.focusSidebar'
   statusItem.tooltip = 'Recent Deliverables · 最近成品'
@@ -85,10 +87,12 @@ export function activate(context) {
     }
     try {
       const listed = await service.list()
-      statusItem.text = `$(layers) 成品 ${listed.items.length}`
+      statusItem.text = isZh
+        ? `$(layers) 成品 ${listed.items.length}`
+        : `$(layers) Deliverables ${listed.items.length}`
       statusItem.show()
     } catch {
-      statusItem.text = '$(layers) 成品'
+      statusItem.text = isZh ? '$(layers) 成品' : '$(layers) Deliverables'
       statusItem.show()
     }
   }
@@ -126,14 +130,32 @@ export function activate(context) {
             void refreshStatusBar()
             break
           case 'readFile':
-            result = await service.readFile(params.path)
+            result = await service.readFile(params.path, { includeDataUrl: false })
             break
           case 'open':
             result = await service.open(params.path, params.action || 'open')
             break
-          case 'openInHost':
-            await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(params.path))
+          case 'openInHost': {
+            const resolved = await service.resolveFile(params.path)
+            await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(resolved.path))
             result = true
+            break
+          }
+          case 'getDiagnostics':
+            result = await service.getDiagnostics()
+            break
+          case 'findDuplicates':
+            result = await service.findDuplicates()
+            break
+          case 'getHistory':
+            result = await service.getHistory()
+            break
+          case 'undoRename':
+            result = await service.undoRename(params.id)
+            void refreshStatusBar()
+            break
+          case 'setItemMeta':
+            result = await service.setItemMeta(params.path, { tags: params.tags, note: params.note })
             break
           case 'deleteOne':
             result = await service.deleteOne(params.path, params.token)
@@ -204,16 +226,43 @@ export function activate(context) {
     }),
   )
 
+  let standalonePanel = null
   context.subscriptions.push(
     vscode.commands.registerCommand('recentDeliverables.openPanel', () => {
+      if (standalonePanel) {
+        standalonePanel.reveal(vscode.ViewColumn.Beside)
+        return
+      }
       const panel = vscode.window.createWebviewPanel(
         'recentDeliverables.panel',
         'Recent Deliverables · 最近成品',
         vscode.ViewColumn.Beside,
-        { enableScripts: true, retainContextWhenHidden: true },
+        {
+          enableScripts: true,
+          retainContextWhenHidden: true,
+          localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, 'dist')],
+        },
       )
+      standalonePanel = panel
       const dispose = wireWebview(panel.webview)
-      panel.onDidDispose(dispose)
+      panel.onDidDispose(() => {
+        if (standalonePanel === panel) standalonePanel = null
+        dispose()
+      })
+    }),
+  )
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('recentDeliverables.presentActiveFile', async () => {
+      const active = vscode.window.activeTextEditor?.document?.uri
+      if (!active || active.scheme !== 'file') return
+      try {
+        await service.presentDeliverable({ path: active.fsPath })
+        notifyRefresh()
+        void refreshStatusBar()
+      } catch (err) {
+        vscode.window.showWarningMessage(err instanceof Error ? err.message : String(err))
+      }
     }),
   )
 
@@ -226,17 +275,38 @@ export function activate(context) {
   )
 
   // Track newly created or saved deliverable files across workspace folders.
+  const isSkippablePath = (fsPath) => {
+    if (isJunkFileName(basenameOf(fsPath))) return true
+    const parts = String(fsPath || '').split(/[\\/]+/).slice(0, -1)
+    return parts.some((part) => part && part !== ':' && !/^[A-Za-z]:$/.test(part) && isSkippedDirName(part))
+  }
+
+  let notifyTimer = null
+  const scheduleRefresh = () => {
+    if (notifyTimer) clearTimeout(notifyTimer)
+    notifyTimer = setTimeout(() => {
+      notifyTimer = null
+      service.invalidate()
+      notifyRefresh()
+      void refreshStatusBar()
+    }, 300)
+  }
+  context.subscriptions.push({ dispose: () => { if (notifyTimer) clearTimeout(notifyTimer) } })
+
   const trackUri = async (uri) => {
     if (!uri || uri.scheme !== 'file') return
+    if (isSkippablePath(uri.fsPath)) return
     if (kindOfPath(uri.fsPath) === null) return
     const folder = vscode.workspace.getWorkspaceFolder(uri)
+    if (folder) {
+      const rel = uri.fsPath.slice(folder.uri.fsPath.length).replace(/^[\\/]+/, '')
+      if (rel.split(sep).slice(0, -1).some((p) => p && isSkippedDirName(p))) return
+    }
     await recordActivity(activityFile, {
       roots: folder ? [{ path: folder.uri.fsPath, label: folder.name, source: 'vscode' }] : [],
       declared: [{ path: uri.fsPath, sessionTitle: folder?.name || '' }],
     }).catch(() => {})
-    service.invalidate()
-    notifyRefresh()
-    void refreshStatusBar()
+    scheduleRefresh()
   }
 
   context.subscriptions.push(
@@ -246,11 +316,34 @@ export function activate(context) {
     vscode.workspace.onDidSaveTextDocument((doc) => {
       void trackUri(doc.uri)
     }),
+  )
+  if (typeof vscode.workspace.onDidDeleteFiles === 'function') {
+    context.subscriptions.push(
+      vscode.workspace.onDidDeleteFiles((event) => {
+        for (const uri of event.files) void removeActivityPath(activityFile, uri.fsPath).catch(() => {})
+        scheduleRefresh()
+      }),
+    )
+  }
+  if (typeof vscode.workspace.onDidRenameFiles === 'function') {
+    context.subscriptions.push(
+      vscode.workspace.onDidRenameFiles((event) => {
+        for (const pair of event.files) {
+          void migrateActivityPath(activityFile, pair.oldUri.fsPath, pair.newUri.fsPath).catch(() => {})
+        }
+        scheduleRefresh()
+      }),
+    )
+  }
+  if (typeof vscode.workspace.onDidChangeWorkspaceFolders === 'function') {
+    context.subscriptions.push(
+      vscode.workspace.onDidChangeWorkspaceFolders(() => scheduleRefresh()),
+    )
+  }
+  context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('recentDeliverables')) {
-        service.invalidate()
-        notifyRefresh()
-        void refreshStatusBar()
+        scheduleRefresh()
       }
     }),
   )

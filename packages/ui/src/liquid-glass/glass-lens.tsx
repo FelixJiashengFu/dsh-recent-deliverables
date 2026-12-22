@@ -246,6 +246,7 @@ export function GlassLens({ value, disabled = false }: GlassLensProps) {
       }
       return best
     }
+    let colorTimer: ReturnType<typeof setTimeout> | null = null
     const stop = () => {
       active = false
       press.x = press.v = 0
@@ -258,9 +259,11 @@ export function GlassLens({ value, disabled = false }: GlassLensProps) {
       delete root.dataset.glassMoving
       delete root.dataset.glassTraveling
       view.dirty = true
-      setTimeout(() => {
+      if (colorTimer !== null) clearTimeout(colorTimer)
+      colorTimer = setTimeout(() => {
+        colorTimer = null
         const el = root.querySelector('[data-glass-highlight]')?.parentElement
-        if (!active && el) selectedColor = getComputedStyle(el).color
+        if (!active && el && root.isConnected) selectedColor = getComputedStyle(el).color
       }, 400)
     }
     let wasTraveling = false

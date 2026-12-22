@@ -13,8 +13,6 @@ import {
   characterImage,
   clampPanelPosition,
   clockOf,
-  dayKeyOf,
-  dayLabel,
   dragAnchor,
   dragExcluded,
   fitPanelSize,
@@ -32,8 +30,20 @@ import {
   weatherSymbol,
 } from './helpers.js'
 import {
+  groupDeliverables,
+  matchesSearchQuery,
+  parseSearchQuery,
+  sortDeliverables,
+} from './search.js'
+import {
+  highlightMatches,
+  middleEllipsis,
+  renderCsvPreview,
+  renderJsonPreview,
+  renderMarkdownPreview,
+} from './rich-preview.js'
+import {
   GlassButton,
-  GlassCheckbox,
   GlassLayer,
   GlassSearchInput,
   GlassSegmentedTabs,
@@ -84,6 +94,47 @@ const ICON_PATHS = {
   doc: 'M7 3.8h7.2L18.5 8v12.2a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4.8a1 1 0 0 1 1-1zM14 3.8V8.5h4.5M9.2 12.5h5.6M9.2 16h4',
   eye: 'M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z',
   newChat: 'M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8.5a1.5 1.5 0 0 1-1.5 1.5H9.5L5.5 20v-3H5a1.5 1.5 0 0 1-1.5-1.5V7A1.5 1.5 0 0 1 5 5.5zM12 8.8v4.8M9.6 11.2h4.8',
+  pin: 'M12 17v5M9 4h6l-1 6 3 3H7l3-3z',
+  more: 'M5 12h.01M12 12h.01M19 12h.01',
+  command: 'M9 9V6a2 2 0 1 0-2 2h10a2 2 0 1 0-2-2v12a2 2 0 1 0 2-2H7a2 2 0 1 0 2 2v-3',
+  wrench: 'M14.7 6.3a4 4 0 0 0-5.4 5.4l-5.3 5.3a2 2 0 0 0 2.8 2.8l5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.8-2.8z',
+  list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
+  compact: 'M4 7h16M4 11h16M4 15h16M4 19h16',
+  grid: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+  chevronLeft: 'M14.5 6l-6 6 6 6',
+  chevronRight: 'M9.5 6l6 6-6 6',
+  forwardChat: 'M4 12h12m-4-4 4 4-4 4M18 5v14',
+}
+
+function stripEditorTempFields(preferences) {
+  const copy = JSON.parse(JSON.stringify(preferences))
+  if (Array.isArray(copy?.categories?.custom)) {
+    for (const c of copy.categories.custom) delete c.extensionsText
+  }
+  return copy
+}
+
+function isAudioExt(ext) {
+  return ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac'].includes(String(ext || '').toLowerCase())
+}
+
+function isVideoExt(ext) {
+  return ['mp4', 'mov', 'webm', 'm4v'].includes(String(ext || '').toLowerCase())
+}
+
+function badgeCodeOf(item) {
+  const ext = String(item?.ext || '').toLowerCase()
+  if (ext === 'csv') return 'CSV'
+  if (ext === 'tsv') return 'TSV'
+  if (ext === 'json') return 'JSON'
+  if (ext === 'md' || ext === 'markdown') return 'MD'
+  return KIND_CODE[item?.kind] || 'FILE'
+}
+
+function toFileUriForDrag(path) {
+  const norm = String(path || '').replace(/\\/g, '/')
+  const enc = norm.split('/').map((seg, i) => (i === 0 && /^[A-Za-z]:$/.test(seg) ? seg : encodeURIComponent(seg))).join('/')
+  return /^[A-Za-z]:\//.test(norm) ? `file:///${enc}` : norm.startsWith('/') ? `file://${enc}` : `file:///${enc}`
 }
 
 function base64ToBlobUrl(base64, mime) {
@@ -148,6 +199,389 @@ export function createDeliverablesPanel(React) {
     return h(Icon, { name: 'stack', size })
   }
 
+  function useFocusTrap(containerRef, active) {
+    React.useEffect(() => {
+      if (!active) return undefined
+      const onKey = (event) => {
+        if (event.key !== 'Tab') return
+        const node = containerRef.current
+        if (!node) return
+        const focusable = [...node.querySelectorAll('button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])')]
+          .filter((el) => el.offsetParent !== null)
+        if (focusable.length === 0) return
+        const first = focusable[0]
+        const last = focusable[focusable.length - 1]
+        if (event.shiftKey && (document.activeElement === first || !node.contains(document.activeElement))) {
+          event.preventDefault()
+          last.focus()
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault()
+          first.focus()
+        }
+      }
+      window.addEventListener('keydown', onKey, true)
+      return () => window.removeEventListener('keydown', onKey, true)
+    }, [containerRef, active])
+  }
+
+  function CommandPaletteModal({ commands, items, resolvedTheme, glassDisabled, t, onClose, onSelectFile }) {
+    const [text, setText] = React.useState('')
+    const [activeIdx, setActiveIdx] = React.useState(0)
+    const inputRef = React.useRef(null)
+    const dialogRef = React.useRef(null)
+    useFocusTrap(dialogRef, true)
+
+    React.useEffect(() => {
+      const prev = document.activeElement
+      inputRef.current?.focus()
+      return () => { if (prev?.isConnected) prev.focus?.() }
+    }, [])
+
+    const q = text.trim().toLowerCase()
+    const matchedCmds = commands.filter((c) => !q || `${c.label} ${c.keywords || ''}`.toLowerCase().includes(q))
+    const matchedFiles = q
+      ? items.filter((item) => `${item.name} ${item.rootLabel || ''} ${item.description || ''}`.toLowerCase().includes(q)).slice(0, 12)
+      : items.slice(0, 6)
+    const flat = [
+      ...matchedCmds.map((c) => ({ kind: 'cmd', key: `c-${c.id}`, ...c })),
+      ...matchedFiles.map((f) => ({ kind: 'file', key: `f-${f.path}`, item: f })),
+    ]
+
+    React.useEffect(() => setActiveIdx(0), [text])
+
+    const runEntry = (entry) => {
+      if (!entry) return
+      onClose()
+      if (entry.kind === 'cmd') entry.run()
+      else onSelectFile(entry.item)
+    }
+
+    return h(
+      'div',
+      { className: 'rd-editor-backdrop', onPointerDown: (e) => { if (e.target === e.currentTarget) onClose() } },
+      h(
+        GlassSurface,
+        {
+          variant: 'pane',
+          theme: resolvedTheme,
+          glassDisabled,
+          className: 'rd-palette',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': t('palette.title'),
+          ref: dialogRef,
+        },
+        h(
+          'div',
+          { className: 'rd-palette-input-wrap' },
+          h(Icon, { name: 'search', size: 15 }),
+          h('input', {
+            ref: inputRef,
+            type: 'text',
+            className: 'rd-palette-input',
+            value: text,
+            placeholder: t('palette.placeholder'),
+            onChange: (e) => setText(e.target.value),
+            onKeyDown: (e) => {
+              if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose() }
+              else if (e.key === 'ArrowDown') { e.preventDefault(); setActiveIdx((i) => Math.min(Math.max(0, flat.length - 1), i + 1)) }
+              else if (e.key === 'ArrowUp') { e.preventDefault(); setActiveIdx((i) => Math.max(0, i - 1)) }
+              else if (e.key === 'Enter') { e.preventDefault(); runEntry(flat[activeIdx]) }
+            },
+          }),
+          h('button', { type: 'button', className: 'rd-icon', 'aria-label': t('close'), onClick: onClose }, h(Icon, { name: 'close', size: 14 })),
+        ),
+        h(
+          'div',
+          { className: 'rd-palette-list', role: 'listbox' },
+          flat.length === 0
+            ? h('div', { className: 'rd-empty' }, h('span', { className: 'rd-empty-hint' }, t('palette.empty')))
+            : [
+                matchedCmds.length > 0 ? h('div', { key: 'sec-c', className: 'rd-palette-sec' }, t('palette.sectionActions')) : null,
+                ...matchedCmds.map((c, idx) =>
+                  h(
+                    'button',
+                    {
+                      key: `c-${c.id}`,
+                      type: 'button',
+                      className: 'rd-palette-item',
+                      'data-active': activeIdx === idx,
+                      onMouseEnter: () => setActiveIdx(idx),
+                      onClick: () => runEntry(flat[idx]),
+                    },
+                    h('span', null, c.label),
+                    c.shortcut ? h('span', { className: 'rd-palette-sub' }, c.shortcut) : null,
+                  ),
+                ),
+                matchedFiles.length > 0 ? h('div', { key: 'sec-f', className: 'rd-palette-sec' }, t('palette.sectionFiles')) : null,
+                ...matchedFiles.map((item, fi) => {
+                  const idx = matchedCmds.length + fi
+                  return h(
+                    'button',
+                    {
+                      key: `f-${item.path}`,
+                      type: 'button',
+                      className: 'rd-palette-item',
+                      'data-active': activeIdx === idx,
+                      onMouseEnter: () => setActiveIdx(idx),
+                      onClick: () => runEntry(flat[idx]),
+                    },
+                    h('span', null, item.name),
+                    h('span', { className: 'rd-palette-sub' }, item.rootLabel || KIND_CODE[item.kind] || ''),
+                  )
+                }),
+              ],
+        ),
+        h('div', { className: 'rd-palette-foot' }, h('span', null, t('palette.hint'))),
+      ),
+    )
+  }
+
+  function WorkspaceToolsModal({
+    initialTab = 'duplicates',
+    transport,
+    resolvedTheme,
+    glassDisabled,
+    activeLang,
+    nowTick,
+    t,
+    onClose,
+    onPreviewFile,
+    onTrashCopy,
+    onUndoDone,
+    onCopy,
+  }) {
+    const [tab, setTab] = React.useState(initialTab)
+    const [dupState, setDupState] = React.useState({ status: 'idle', data: null, error: null })
+    const [histState, setHistState] = React.useState({ status: 'idle', entries: [], error: null, busyId: null })
+    const [diagState, setDiagState] = React.useState({ status: 'idle', data: null, error: null })
+    const dialogRef = React.useRef(null)
+    useFocusTrap(dialogRef, true)
+
+    React.useEffect(() => {
+      const prev = document.activeElement
+      const onKey = (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose() }
+      }
+      window.addEventListener('keydown', onKey, true)
+      dialogRef.current?.querySelector('button')?.focus()
+      return () => {
+        window.removeEventListener('keydown', onKey, true)
+        if (prev?.isConnected) prev.focus?.()
+      }
+    }, [onClose])
+
+    const runDupScan = React.useCallback(async () => {
+      if (typeof transport.findDuplicates !== 'function') return
+      setDupState({ status: 'loading', data: null, error: null })
+      try {
+        setDupState({ status: 'ready', data: await transport.findDuplicates(), error: null })
+      } catch (err) {
+        setDupState({ status: 'error', data: null, error: err instanceof Error ? err.message : String(err) })
+      }
+    }, [transport])
+
+    const loadHistory = React.useCallback(async () => {
+      if (typeof transport.getHistory !== 'function') return
+      setHistState((s) => ({ ...s, status: 'loading', error: null }))
+      try {
+        const res = await transport.getHistory()
+        setHistState({ status: 'ready', entries: res?.entries || [], error: null, busyId: null })
+      } catch (err) {
+        setHistState({ status: 'error', entries: [], error: err instanceof Error ? err.message : String(err), busyId: null })
+      }
+    }, [transport])
+
+    const loadDiagnostics = React.useCallback(async () => {
+      if (typeof transport.getDiagnostics !== 'function') return
+      setDiagState({ status: 'loading', data: null, error: null })
+      try {
+        setDiagState({ status: 'ready', data: await transport.getDiagnostics(), error: null })
+      } catch (err) {
+        setDiagState({ status: 'error', data: null, error: err instanceof Error ? err.message : String(err) })
+      }
+    }, [transport])
+
+    React.useEffect(() => {
+      if (tab === 'duplicates' && dupState.status === 'idle') void runDupScan()
+      if (tab === 'history' && histState.status === 'idle') void loadHistory()
+      if (tab === 'diagnostics' && diagState.status === 'idle') void loadDiagnostics()
+    }, [tab, dupState.status, histState.status, diagState.status, runDupScan, loadHistory, loadDiagnostics])
+
+    const undoEntry = async (entry) => {
+      if (typeof transport.undoRename !== 'function') return
+      setHistState((s) => ({ ...s, busyId: entry.id }))
+      try {
+        await transport.undoRename(entry.id)
+        onUndoDone?.()
+        await loadHistory()
+      } catch (err) {
+        setHistState((s) => ({ ...s, busyId: null, error: err instanceof Error ? err.message : String(err) }))
+      }
+    }
+
+    const tabs = [
+      ...(typeof transport.findDuplicates === 'function' ? [{ value: 'duplicates', label: t('tools.duplicates') }] : []),
+      ...(typeof transport.getHistory === 'function' ? [{ value: 'history', label: t('tools.history') }] : []),
+      ...(typeof transport.getDiagnostics === 'function' ? [{ value: 'diagnostics', label: t('tools.diagnostics') }] : []),
+    ]
+
+    return h(
+      'div',
+      { className: 'rd-editor-backdrop', onPointerDown: (e) => { if (e.target === e.currentTarget) onClose() } },
+      h(
+        GlassSurface,
+        {
+          variant: 'pane',
+          theme: resolvedTheme,
+          glassDisabled,
+          className: 'rd-editor',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': t('tools.title'),
+          ref: dialogRef,
+        },
+        h('div', { className: 'rd-editor-cap', 'aria-hidden': 'true' }),
+        h(
+          'header',
+          { className: 'rd-editor-head' },
+          h('span', { className: 'rd-editor-orb' }, h(Icon, { name: 'wrench', size: 19 })),
+          h('div', { className: 'rd-editor-heading' }, h('h2', null, t('tools.title')), h('p', null, t('tools.subtitle'))),
+          h('button', { type: 'button', className: 'rd-editor-icon', 'aria-label': t('close'), onClick: onClose }, h(Icon, { name: 'close', size: 14 })),
+        ),
+        tabs.length > 0
+          ? h(
+              'div',
+              { className: 'rd-editor-navigation' },
+              h(GlassSegmentedTabs, {
+                role: 'tablist',
+                'aria-label': t('tools.title'),
+                size: 'sm',
+                glassDisabled,
+                value: tab,
+                onValueChange: setTab,
+                options: tabs,
+              }),
+            )
+          : null,
+        h(
+          'div',
+          { className: 'rd-editor-body' },
+          tab === 'duplicates'
+            ? dupState.status === 'loading'
+              ? h('div', { className: 'rd-editor-loading' }, h('span', { className: 'rd-spinner' }), t('loading'))
+              : dupState.status === 'error'
+                ? h('div', { className: 'rd-editor-loading' }, dupState.error)
+                : !dupState.data || dupState.data.groups.length === 0
+                  ? h('div', { className: 'rd-editor-loading' }, t('tools.dupEmpty'))
+                  : h(
+                      'div',
+                      { className: 'rd-editor-cards' },
+                      h('p', { className: 'rd-editor-note' }, t(dupState.data.groups.length === 1 ? 'tools.dupSummaryOne' : 'tools.dupSummary', { groups: dupState.data.groups.length, waste: formatBytes(dupState.data.wastedBytes) || '0 B' }), ' · ', t('tools.keepHint')),
+                      ...dupState.data.groups.map((group) =>
+                        h(
+                          'div',
+                          { key: group.id, className: 'rd-editor-card' },
+                          h('div', { className: 'rd-editor-intro' }, h('h3', null, `${group.files.length}× · ${formatBytes(group.bytes)}`)),
+                          h(
+                            'div',
+                            { className: 'rd-editor-cards' },
+                            ...group.files.map((f, idx) =>
+                              h(
+                                'div',
+                                { key: f.path, className: 'rd-tool-row' },
+                                h(
+                                  'div',
+                                  { className: 'rd-tool-main' },
+                                  h('span', { className: 'rd-tool-title' }, f.name, idx === 0 ? h('span', { className: 'rd-keep-badge' }, t('tools.keep')) : null),
+                                  h('span', { className: 'rd-tool-sub' }, middleEllipsis(f.path, 56)),
+                                ),
+                                h('button', { type: 'button', className: 'rd-link', onClick: () => { onClose(); onPreviewFile(f) } }, t('preview')),
+                                idx > 0 && f.deleteToken
+                                  ? h('button', { type: 'button', className: 'rd-link rd-danger-link', onClick: async () => { await onTrashCopy(f); void runDupScan() } }, t('tools.trashDup'))
+                                  : null,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    )
+            : tab === 'history'
+              ? histState.status === 'loading'
+                ? h('div', { className: 'rd-editor-loading' }, h('span', { className: 'rd-spinner' }))
+                : histState.entries.length === 0
+                  ? h('div', { className: 'rd-editor-loading' }, t('tools.historyEmpty'))
+                  : h(
+                      'div',
+                      { className: 'rd-editor-cards' },
+                      ...histState.entries.map((entry) =>
+                        h(
+                          'div',
+                          { key: entry.id, className: 'rd-tool-row' },
+                          h(
+                            'div',
+                            { className: 'rd-tool-main' },
+                            h(
+                              'span',
+                              { className: 'rd-tool-title' },
+                              entry.action === 'rename'
+                                ? `${t('tools.renamed')}: ${entry.oldName || '?'} → ${entry.name}`
+                                : `${t('tools.trashed')}: ${entry.name}`,
+                            ),
+                            h('span', { className: 'rd-tool-sub' }, relativeTime(entry.at, nowTick, activeLang), ' · ', middleEllipsis(entry.path, 52)),
+                          ),
+                          entry.action === 'rename'
+                            ? entry.undone
+                              ? h('span', { className: 'rd-tool-sub' }, t('tools.undone'))
+                              : h('button', { type: 'button', className: 'rd-link', disabled: histState.busyId === entry.id, onClick: () => void undoEntry(entry) }, t('tools.undo'))
+                            : null,
+                        ),
+                      ),
+                    )
+              : diagState.status === 'loading'
+                ? h('div', { className: 'rd-editor-loading' }, h('span', { className: 'rd-spinner' }))
+                : diagState.data
+                  ? h(
+                      React.Fragment,
+                      null,
+                      h(
+                        'div',
+                        { className: 'rd-diag-grid' },
+                        h('div', { className: 'rd-diag-kv' }, h('span', { className: 'rd-diag-k' }, 'Node'), h('span', { className: 'rd-diag-v' }, `${diagState.data.nodeVersion} (${diagState.data.platform}/${diagState.data.arch})`)),
+                        h('div', { className: 'rd-diag-kv' }, h('span', { className: 'rd-diag-k' }, t('tools.trashBackend')), h('span', { className: 'rd-diag-v' }, diagState.data.trashBackend)),
+                        h('div', { className: 'rd-diag-kv' }, h('span', { className: 'rd-diag-k' }, t('tools.rootsOk')), h('span', { className: 'rd-diag-v' }, `${diagState.data.roots.filter((r) => r.available).length} / ${diagState.data.roots.length}`)),
+                        h('div', { className: 'rd-diag-kv is-wide' }, h('span', { className: 'rd-diag-k' }, t('tools.stores')), h('div', { className: 'rd-store-pills' }, ...Object.entries(diagState.data.stores || {}).map(([k, v]) => h('span', { key: k, className: 'rd-store-pill' }, `${k}: `, h('span', { className: v?.ok ? 'rd-ok-pill' : 'rd-err-pill' }, v?.ok ? 'OK' : 'ERR'))))),
+                      ),
+                      h(
+                        'div',
+                        { className: 'rd-editor-cards' },
+                        ...diagState.data.roots.map((r) =>
+                          h(
+                            'div',
+                            { key: r.path, className: 'rd-tool-row' },
+                            h('div', { className: 'rd-tool-main' }, h('span', { className: 'rd-tool-title' }, r.label), h('span', { className: 'rd-tool-sub' }, r.path)),
+                            h('span', { className: r.available ? 'rd-ok-pill' : 'rd-err-pill' }, r.available ? 'OK' : 'MISSING'),
+                          ),
+                        ),
+                      ),
+                    )
+                  : h('div', { className: 'rd-editor-loading' }, diagState.error || '—'),
+        ),
+        h(
+          'footer',
+          { className: 'rd-editor-footer' },
+          tab === 'duplicates'
+            ? h(GlassButton, { variant: 'clear', size: 'sm', theme: resolvedTheme, glassDisabled, onClick: () => void runDupScan() }, t('tools.scanDup'))
+            : null,
+          tab === 'diagnostics' && diagState.data
+            ? h(GlassButton, { variant: 'clear', size: 'sm', theme: resolvedTheme, glassDisabled, onClick: () => void onCopy(JSON.stringify(diagState.data, null, 2), 'tools.diagCopied') }, t('tools.copyDiag'))
+            : null,
+          h(GlassButton, { variant: 'tinted', size: 'sm', theme: resolvedTheme, glassDisabled, onClick: onClose }, t('close')),
+        ),
+      ),
+    )
+  }
+
   function OrganizerEditorModal({
     initialTab,
     items,
@@ -169,6 +603,7 @@ export function createDeliverablesPanel(React) {
     const alive = React.useRef(true)
     const busy = phase === 'saving'
     const clone = (value) => JSON.parse(JSON.stringify(value))
+    useFocusTrap(dialogRef, true)
 
     const load = async () => {
       setPhase('loading')
@@ -203,17 +638,31 @@ export function createDeliverablesPanel(React) {
       }
     }, [])
 
+    const dirty = Boolean(
+      data &&
+      (JSON.stringify(stripEditorTempFields(data.preferences)) !== JSON.stringify(stripEditorTempFields(draft)) ||
+        Boolean(newPath.trim())),
+    )
+
+    const requestClose = React.useCallback(() => {
+      if (busy) return
+      if (dirty && typeof window !== 'undefined' && typeof window.confirm === 'function') {
+        if (!window.confirm(t('organizer.discardConfirm'))) return
+      }
+      onClose()
+    }, [busy, dirty, onClose, t])
+
     React.useEffect(() => {
       const key = (event) => {
         if (event.key === 'Escape') {
           event.stopPropagation()
           event.preventDefault()
-          if (!busy) onClose()
+          requestClose()
         }
       }
       window.addEventListener('keydown', key, true)
       return () => window.removeEventListener('keydown', key, true)
-    }, [busy, onClose])
+    }, [requestClose])
 
     const edit = (action) => setDraft((current) => { const next = clone(current); action(next); return next })
     const setName = (id, label) => edit((next) => {
@@ -233,7 +682,7 @@ export function createDeliverablesPanel(React) {
     }
     const save = async () => {
       if (phase !== 'ready' || !data) return
-      const preferences = clone(draft)
+      const preferences = stripEditorTempFields(draft)
       if (newPath.trim() && !preferences.directories.extra.includes(newPath.trim())) {
         preferences.directories.extra.push(newPath.trim())
       }
@@ -276,7 +725,6 @@ export function createDeliverablesPanel(React) {
     ]
       .filter((root, index, all) => all.findIndex((item) => item.path === root.path) === index)
       .sort((a, b) => (ranks.get(a.path) ?? 100000) - (ranks.get(b.path) ?? 100000))
-    const dirty = data && (JSON.stringify(data.preferences) !== JSON.stringify(draft) || Boolean(newPath.trim()))
     const reorderCategory = (id, delta) => edit((next) => {
       next.categories.order = movedEntry(editorFilters.map((filter) => filter.key), id, delta)
     })
@@ -288,7 +736,7 @@ export function createDeliverablesPanel(React) {
 
     return h(
       'div',
-      { className: 'rd-editor-backdrop', onPointerDown: (event) => { if (event.target === event.currentTarget && !busy) onClose() } },
+      { className: 'rd-editor-backdrop', onPointerDown: (event) => { if (event.target === event.currentTarget) requestClose() } },
       h(
         GlassSurface,
         {
@@ -307,13 +755,12 @@ export function createDeliverablesPanel(React) {
           { className: 'rd-editor-head' },
           h('span', { className: 'rd-editor-orb' }, h(Icon, { name: 'stack', size: 20 })),
           h('div', { className: 'rd-editor-heading' }, h('h2', { id: 'rd-organizer-title' }, t('organizer.title')), h('p', null, t('organizer.subtitle'))),
-          iconButton('close', t('close'), onClose),
+          iconButton('close', t('close'), requestClose),
         ),
         h(
           'div',
           { className: 'rd-editor-navigation' },
           h(GlassSegmentedTabs, {
-            key: 'organizer-tabs-' + resolvedTheme,
             role: 'tablist',
             'aria-label': t('organizer.title'),
             size: 'sm',
@@ -321,15 +768,15 @@ export function createDeliverablesPanel(React) {
             value: tab,
             onValueChange: (next) => { if (!busy) setTab(next) },
             options: [
-              { value: 'categories', label: t('organizer.categories') },
-              { value: 'directories', label: t('organizer.directories') },
+              { value: 'categories', label: t('organizer.categories'), id: 'rd-org-tab-categories', 'aria-controls': 'rd-org-panel' },
+              { value: 'directories', label: t('organizer.directories'), id: 'rd-org-tab-directories', 'aria-controls': 'rd-org-panel' },
             ],
           }),
           h('span', { className: 'rd-editor-auto' }, h(Icon, { name: 'spark', size: 12 }), t('organizer.autoOn')),
         ),
         h(
           'div',
-          { className: 'rd-editor-body', role: 'tabpanel', 'aria-busy': busy },
+          { className: 'rd-editor-body', id: 'rd-org-panel', role: 'tabpanel', 'aria-labelledby': `rd-org-tab-${tab}`, 'aria-busy': busy },
           phase === 'loading'
             ? h('div', { className: 'rd-editor-loading', role: 'status' }, h('span', { className: 'rd-spinner' }), t('organizer.loading'))
             : !data
@@ -482,7 +929,7 @@ export function createDeliverablesPanel(React) {
                             h(
                               'div',
                               { className: 'rd-editor-card-main' },
-                              h('input', { type: 'text', className: 'rd-editor-name', maxLength: 64, disabled: busy, value: name, onChange: (event) => setDirectoryName(root.path, event.target.value) }),
+                              h('input', { type: 'text', className: 'rd-editor-name', maxLength: 64, disabled: busy, value: name, 'aria-label': `${t('organizer.directoryName')} — ${root.path}`, onChange: (event) => setDirectoryName(root.path, event.target.value) }),
                               h('span', { className: 'rd-editor-caption' }, t(root.source === 'manual' ? 'organizer.manual' : 'organizer.automatic'), root.available === false ? ` · ${t('organizer.unavailable')}` : '', inherited ? ` · ${t('organizer.parentDisabled')}` : ''),
                             ),
                             h(
@@ -558,7 +1005,7 @@ export function createDeliverablesPanel(React) {
           { className: 'rd-editor-footer' },
           h('span', { className: 'rd-editor-save-state', role: 'status' }, t(busy ? 'organizer.saving' : dirty ? 'organizer.unsaved' : 'organizer.autoHint')),
           h('button', { type: 'button', className: 'rd-link', disabled: busy || !data, onClick: () => { setDraft(blankOrganizer()); setNewPath(''); setError(null) } }, t('organizer.reset')),
-          h(GlassButton, { variant: 'clear', size: 'sm', theme: resolvedTheme, glassDisabled, disabled: busy, onClick: onClose }, t('organizer.cancel')),
+          h(GlassButton, { variant: 'clear', size: 'sm', theme: resolvedTheme, glassDisabled, disabled: busy, onClick: requestClose }, t('organizer.cancel')),
           h(
             GlassButton,
             {
@@ -648,14 +1095,31 @@ export function createDeliverablesPanel(React) {
     const [position, setPosition] = React.useState(null)
     const [forward, setForward] = React.useState(null)
     const [removingForward, setRemovingForward] = React.useState(null)
+    const [paletteOpen, setPaletteOpen] = React.useState(false)
+    const [toolsTab, setToolsTab] = React.useState(null)
+    const [ctxMenu, setCtxMenu] = React.useState(null)
+    const [kbIndex, setKbIndex] = React.useState(-1)
+    const [imgZoom, setImgZoom] = React.useState(1)
+    const [csvSort, setCsvSort] = React.useState({ col: -1, dir: 'asc' })
+    const [jsonCollapsed, setJsonCollapsed] = React.useState({})
+    const [metaDraft, setMetaDraft] = React.useState({ path: '', tagInput: '', tags: [], note: '', saving: false })
+    const [avatarDraft, setAvatarDraft] = React.useState('')
 
     const rootRef = React.useRef(null)
     const panelRef = React.useRef(null)
     const listRef = React.useRef(null)
+    const chipsRef = React.useRef(null)
     const closeRef = React.useRef(null)
+    const previewDialogRef = React.useRef(null)
     const settingsButtonRef = React.useRef(null)
     const avatarFileRef = React.useRef(null)
     const renameRef = React.useRef(null)
+    const justStartedRenameRef = React.useRef(false)
+    const dirtyPrefKeysRef = React.useRef(new Set())
+    const lastFocusRefreshRef = React.useRef(0)
+    const glassRafRef = React.useRef(null)
+    const avatarSaveTimerRef = React.useRef(null)
+    const splitDragRef = React.useRef(null)
     const forwardTokenRef = React.useRef(0)
     const followUpTimerRef = React.useRef(null)
     const followUpCountRef = React.useRef(0)
@@ -698,9 +1162,15 @@ export function createDeliverablesPanel(React) {
     const floatingPanelOptics = React.useMemo(() => getFloatingPanelOptics(resolvedTheme), [resolvedTheme])
 
     const measureGlass = React.useCallback(() => {
-      try {
-        panelRef.current?.dispatchEvent?.(new Event('glass-measure'))
-      } catch {}
+      if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+        try { panelRef.current?.dispatchEvent?.(new Event('glass-measure')) } catch {}
+        return
+      }
+      if (glassRafRef.current !== null) return
+      glassRafRef.current = window.requestAnimationFrame(() => {
+        glassRafRef.current = null
+        try { panelRef.current?.dispatchEvent?.(new Event('glass-measure')) } catch {}
+      })
     }, [])
 
     const t = React.useCallback(
@@ -787,14 +1257,21 @@ export function createDeliverablesPanel(React) {
           if (cancelled || !loaded) return
           const normalized = normalizeUiState(loaded)
           const overrides = initialOverridesRef.current
-          setUi((current) => ({
-            ...normalized,
-            ...(overrides.initialFilter ? { filter: overrides.initialFilter, filterMode: 'categories' } : {}),
-            ...(overrides.initialDirectory ? { directory: overrides.initialDirectory, filterMode: 'directories' } : {}),
-            ...(overrides.initialMode ? { filterMode: overrides.initialMode } : {}),
-            collapsed: isFloating ? normalized.collapsed : false,
-          }))
-          if (normalized.right !== null && normalized.top !== null) {
+          setUi((current) => {
+            const merged = { ...normalized }
+            for (const key of dirtyPrefKeysRef.current) {
+              merged[key] = current[key]
+            }
+            return {
+              ...merged,
+              ...(overrides.initialFilter ? { filter: overrides.initialFilter, filterMode: 'categories' } : {}),
+              ...(overrides.initialDirectory ? { directory: overrides.initialDirectory, filterMode: 'directories' } : {}),
+              ...(overrides.initialMode ? { filterMode: overrides.initialMode } : {}),
+              collapsed: isFloating ? merged.collapsed : false,
+            }
+          })
+          if (normalized.avatar?.kind === 'emoji') setAvatarDraft(normalized.avatar.value)
+          if (normalized.right !== null && normalized.top !== null && !dirtyPrefKeysRef.current.has('right') && !dirtyPrefKeysRef.current.has('top')) {
             setPosition({ right: normalized.right, top: normalized.top })
           }
         })
@@ -844,17 +1321,31 @@ export function createDeliverablesPanel(React) {
             }
           }
           const stats = payload?.stats ? { ...payload.stats, shown: items.length } : null
-          setSnapshot((prev) => ({
-            status: 'ready',
-            items,
-            stats,
-            roots: loadVersion < mutationVersionRef.current ? prev.roots : payload?.roots || payload?.organizer?.directories || [],
-            organizer: loadVersion < mutationVersionRef.current ? prev.organizer : payload?.organizer || null,
-            capabilities: payload?.capabilities ?? { open: true, reveal: true },
-            error: null,
-            loadedAt: Date.now(),
-            refreshing: false,
-          }))
+          setSnapshot((prev) => {
+            const nextRoots = loadVersion < mutationVersionRef.current ? prev.roots : payload?.roots || payload?.organizer?.directories || []
+            const nextOrg = loadVersion < mutationVersionRef.current ? prev.organizer : payload?.organizer || null
+            const sameItems =
+              prev.status === 'ready' &&
+              prev.items.length === items.length &&
+              prev.organizer?.revision === nextOrg?.revision &&
+              prev.stats?.presentPending === stats?.presentPending &&
+              prev.items.every((old, idx) => {
+                const cur = items[idx]
+                return cur && old.path === cur.path && old.mtime === cur.mtime && old.bytes === cur.bytes && old.origin === cur.origin && old.deleteToken === cur.deleteToken && old.note === cur.note && JSON.stringify(old.tags || []) === JSON.stringify(cur.tags || [])
+              })
+            if (sameItems) return prev.refreshing ? { ...prev, refreshing: false } : prev
+            return {
+              status: 'ready',
+              items,
+              stats,
+              roots: nextRoots,
+              organizer: nextOrg,
+              capabilities: payload?.capabilities ?? { open: true, reveal: true },
+              error: null,
+              loadedAt: Date.now(),
+              refreshing: false,
+            }
+          })
           if (stats?.presentPending === true) {
             if (followUpTimerRef.current === null && followUpCountRef.current < 8) {
               const delay = followUpCountRef.current === 0 ? 1200 : Math.min(6000, 1200 * (followUpCountRef.current + 1))
@@ -904,9 +1395,19 @@ export function createDeliverablesPanel(React) {
         }, isFloating && ui.collapsed ? COLLAPSED_POLL_MS : POLL_MS)
       }
       schedule()
-      const onFocus = () => void loadList()
+      const onFocus = () => {
+        const now = Date.now()
+        if (now - lastFocusRefreshRef.current < 5000) return
+        lastFocusRefreshRef.current = now
+        void loadList()
+      }
       const onVisible = () => {
-        if (document.visibilityState === 'visible') void loadList()
+        if (document.visibilityState === 'visible') {
+          const now = Date.now()
+          if (now - lastFocusRefreshRef.current < 5000) return
+          lastFocusRefreshRef.current = now
+          void loadList()
+        }
       }
       window.addEventListener('focus', onFocus)
       document.addEventListener('visibilitychange', onVisible)
@@ -1001,6 +1502,14 @@ export function createDeliverablesPanel(React) {
         void transport.saveUiPrefs?.({ collapsed: true })
         setSettingsOpen(false)
         setOrganizerTab(null)
+        setPaletteOpen(false)
+        setToolsTab(null)
+        setCtxMenu(null)
+        setPreview(null)
+        setSelectionMode(false)
+        setSelected(new Set())
+        renameRef.current = null
+        setRenaming(null)
         forwardTokenRef.current += 1
         setForward(null)
         setRemovingForward(null)
@@ -1036,21 +1545,79 @@ export function createDeliverablesPanel(React) {
       return () => window.removeEventListener('keydown', onKey, true)
     }, [settingsOpen])
 
-    // Load preview content when using CSP-safe readFile transport.
+    // Reset per-file preview controls & load preview content for both readFile and getFileUrl transports.
     React.useEffect(() => {
+      setImgZoom(1)
+      setCsvSort({ col: -1, dir: 'asc' })
+      setJsonCollapsed({})
       if (preview === null) {
+        setMetaDraft({ path: '', tagInput: '', tags: [], note: '', saving: false })
         setPreviewState((prev) => {
           if (prev.blobUrl) URL.revokeObjectURL(prev.blobUrl)
           return { status: 'idle', data: null, blobUrl: null, view: 'rendered', error: null }
         })
         return undefined
       }
-      if (typeof transport.getFileUrl === 'function' || preview.previewable !== true || typeof transport.readFile !== 'function') {
+      setMetaDraft({
+        path: preview.path,
+        tagInput: '',
+        tags: Array.isArray(preview.tags) ? [...preview.tags] : [],
+        note: typeof preview.note === 'string' ? preview.note : '',
+        saving: false,
+      })
+      const ext = String(preview.ext || '').toLowerCase()
+      const isRichText =
+        preview.kind === 'text' ||
+        preview.kind === 'web' ||
+        ext === 'md' ||
+        ext === 'markdown' ||
+        ext === 'csv' ||
+        ext === 'tsv' ||
+        ext === 'json'
+      const hasUrl = typeof transport.getFileUrl === 'function'
+      if (preview.previewable !== true) {
+        setPreviewState((prev) => {
+          if (prev.blobUrl) URL.revokeObjectURL(prev.blobUrl)
+          return { status: 'idle', data: null, blobUrl: null, view: 'rendered', error: null }
+        })
         return undefined
       }
+      if (hasUrl) {
+        if (!isRichText || typeof transport.fetchText !== 'function') {
+          setPreviewState((prev) => {
+            if (prev.blobUrl) URL.revokeObjectURL(prev.blobUrl)
+            return { status: 'idle', data: null, blobUrl: null, view: 'rendered', error: null }
+          })
+          return undefined
+        }
+        let cancelled = false
+        setPreviewState((prev) => {
+          if (prev.blobUrl) URL.revokeObjectURL(prev.blobUrl)
+          return { status: 'loading', data: null, blobUrl: null, view: 'rendered', error: null }
+        })
+        Promise.resolve(transport.fetchText(preview.path))
+          .then((res) => {
+            if (cancelled) return
+            setPreviewState({
+              status: 'ready',
+              data: { kind: preview.kind, ext: preview.ext, bytes: preview.bytes, text: res.text, truncated: res.truncated },
+              blobUrl: null,
+              view: 'rendered',
+              error: null,
+            })
+          })
+          .catch(() => {
+            if (!cancelled) setPreviewState({ status: 'idle', data: null, blobUrl: null, view: 'rendered', error: null })
+          })
+        return () => { cancelled = true }
+      }
+      if (typeof transport.readFile !== 'function') return undefined
       let cancelled = false
       let createdBlobUrl = null
-      setPreviewState({ status: 'loading', data: null, blobUrl: null, view: 'rendered', error: null })
+      setPreviewState((prev) => {
+        if (prev.blobUrl) URL.revokeObjectURL(prev.blobUrl)
+        return { status: 'loading', data: null, blobUrl: null, view: 'rendered', error: null }
+      })
       Promise.resolve(transport.readFile(preview.path))
         .then((data) => {
           if (cancelled) return
@@ -1073,17 +1640,52 @@ export function createDeliverablesPanel(React) {
         cancelled = true
         if (createdBlobUrl) URL.revokeObjectURL(createdBlobUrl)
       }
-    }, [preview, transport])
+    }, [preview?.path, preview?.previewable, preview?.kind, preview?.ext, transport])
+
+    useFocusTrap(previewDialogRef, preview !== null && !isSplitWorkbench)
+
+    // Global Cmd/Ctrl+K Command Palette & Escape closing.
+    React.useEffect(() => {
+      const onGlobalKey = (event) => {
+        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+          if (isFloating && ui.collapsed) return
+          event.preventDefault()
+          event.stopPropagation()
+          setPaletteOpen((open) => !open)
+        }
+      }
+      window.addEventListener('keydown', onGlobalKey, true)
+      return () => window.removeEventListener('keydown', onGlobalKey, true)
+    }, [isFloating, ui.collapsed])
 
     React.useEffect(() => {
-      if (preview === null || isSplitWorkbench) return undefined
+      if (!ctxMenu) return undefined
+      const dismiss = () => setCtxMenu(null)
+      const onKey = (e) => { if (e.key === 'Escape') dismiss() }
+      window.addEventListener('pointerdown', dismiss)
+      window.addEventListener('keydown', onKey)
+      window.addEventListener('scroll', dismiss, true)
+      window.addEventListener('resize', dismiss)
+      return () => {
+        window.removeEventListener('pointerdown', dismiss)
+        window.removeEventListener('keydown', onKey)
+        window.removeEventListener('scroll', dismiss, true)
+        window.removeEventListener('resize', dismiss)
+      }
+    }, [ctxMenu])
+
+    React.useEffect(() => {
+      if (preview === null) return undefined
       const onKeyDown = (event) => {
-        if (event.key === 'Escape') {
+        if (event.key === 'Escape' && !isSplitWorkbench) {
           event.stopPropagation()
           setPreview(null)
         }
       }
       window.addEventListener('keydown', onKeyDown, true)
+      if (isSplitWorkbench) {
+        return () => window.removeEventListener('keydown', onKeyDown, true)
+      }
       const focused = document.activeElement
       if (closeRef.current !== null) closeRef.current.focus()
       return () => {
@@ -1111,6 +1713,9 @@ export function createDeliverablesPanel(React) {
         unmountedRef.current = true
         if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current)
         if (followUpTimerRef.current !== null) window.clearTimeout(followUpTimerRef.current)
+        if (glassRafRef.current !== null) window.cancelAnimationFrame(glassRafRef.current)
+        if (avatarSaveTimerRef.current !== null) window.clearTimeout(avatarSaveTimerRef.current)
+        splitDragRef.current?.cleanup?.()
         sweepRef.current?.cleanup()
         resizeStateRef.current?.cleanup()
         for (const timer of heartTimersRef.current) window.clearTimeout(timer)
@@ -1179,6 +1784,7 @@ export function createDeliverablesPanel(React) {
     }, [isFloating, ui.collapsed, settingsOpen, ui.language, ui.size, ui.showClock, ui.showWeather, transport])
 
     const updatePreference = React.useCallback((patch) => {
+      for (const key of Object.keys(patch || {})) dirtyPrefKeysRef.current.add(key)
       setUi((current) => ({ ...current, ...patch }))
       Promise.resolve(transport.saveUiPrefs?.(patch))
         .then((ok) => {
@@ -1186,6 +1792,65 @@ export function createDeliverablesPanel(React) {
         })
         .catch(() => showToast(t('settings.notSaved')))
     }, [transport, showToast, t])
+
+    const togglePin = React.useCallback((item) => {
+      const currentPins = Array.isArray(ui.pinnedPaths) ? ui.pinnedPaths : []
+      const exists = currentPins.includes(item.path)
+      const next = exists
+        ? currentPins.filter((p) => p !== item.path)
+        : [item.path, ...currentPins].slice(0, 200)
+      updatePreference({ pinnedPaths: next })
+      showToast(t(exists ? 'unpinned.done' : 'pinned.done'))
+    }, [ui.pinnedPaths, updatePreference, showToast, t])
+
+    const saveItemMeta = async (item, nextTags, nextNote) => {
+      if (typeof transport.setItemMeta !== 'function') return
+      setMetaDraft((s) => ({ ...s, saving: true }))
+      try {
+        const res = await transport.setItemMeta(item.path, { tags: nextTags, note: nextNote })
+        setSnapshot((prev) => ({
+          ...prev,
+          items: prev.items.map((entry) =>
+            entry.path === item.path
+              ? { ...entry, tags: res?.tags || nextTags, note: res?.note ?? nextNote }
+              : entry,
+          ),
+        }))
+        setPreview((curr) => (curr?.path === item.path ? { ...curr, tags: res?.tags || nextTags, note: res?.note ?? nextNote } : curr))
+        setMetaDraft((s) => ({ ...s, tags: res?.tags || nextTags, note: res?.note ?? nextNote, saving: false }))
+        showToast(t('meta.saved'))
+      } catch (err) {
+        setMetaDraft((s) => ({ ...s, saving: false }))
+        showToast(t('toast.openFailed', { message: err instanceof Error ? err.message : String(err) }))
+      }
+    }
+
+    const startSplitResize = (event) => {
+      if (!isSplitWorkbench || event.button !== 0) return
+      event.preventDefault()
+      const grid = event.currentTarget.parentElement
+      if (!grid) return
+      const rect = grid.getBoundingClientRect()
+      const move = (e) => {
+        const ratio = Math.min(0.65, Math.max(0.24, (e.clientX - rect.left) / Math.max(1, rect.width)))
+        grid.style.setProperty('--rd-split-left', `${Math.round(ratio * rect.width)}px`)
+      }
+      const finish = (e) => {
+        cleanup()
+        const ratio = Math.min(0.65, Math.max(0.24, (e.clientX - rect.left) / Math.max(1, rect.width)))
+        updatePreference({ splitRatio: Math.round(ratio * 1000) / 1000 })
+      }
+      const cleanup = () => {
+        window.removeEventListener('pointermove', move)
+        window.removeEventListener('pointerup', finish)
+        window.removeEventListener('pointercancel', finish)
+        splitDragRef.current = null
+      }
+      splitDragRef.current = { cleanup }
+      window.addEventListener('pointermove', move)
+      window.addEventListener('pointerup', finish)
+      window.addEventListener('pointercancel', finish)
+    }
 
     const changeLanguage = (language) => {
       const next = language === 'zh' || language === 'en' ? language : 'auto'
@@ -1403,6 +2068,14 @@ export function createDeliverablesPanel(React) {
       if (next) {
         setSettingsOpen(false)
         setOrganizerTab(null)
+        setPaletteOpen(false)
+        setToolsTab(null)
+        setCtxMenu(null)
+        setPreview(null)
+        setSelectionMode(false)
+        setSelected(new Set())
+        renameRef.current = null
+        setRenaming(null)
         forwardTokenRef.current += 1
         setForward(null)
         setRemovingForward(null)
@@ -1421,15 +2094,30 @@ export function createDeliverablesPanel(React) {
 
     const saveOrganizerResult = React.useCallback(async (value) => {
       mutationVersionRef.current += 1
+      const nextRoots = (value.directories || []).filter((root) => root.enabled)
       setSnapshot((prev) => ({
         ...prev,
         organizer: { preferences: value.preferences, revision: value.revision, error: value.error },
-        roots: (value.directories || []).filter((root) => root.enabled),
+        roots: nextRoots,
       }))
-      updatePreference({ filter: 'all', directory: null })
+      const hidden = new Set(value.preferences?.categories?.hidden || [])
+      const customIds = new Set((value.preferences?.categories?.custom || []).map((c) => c.id))
+      setUi((current) => {
+        const filterStillValid =
+          current.filter === 'all' ||
+          current.filter === 'present' ||
+          current.filter === 'pinned' ||
+          (!hidden.has(current.filter) && (!current.filter.startsWith('custom-') || customIds.has(current.filter)))
+        const dirStillValid = !current.directory || nextRoots.some((r) => r.path === current.directory)
+        return {
+          ...current,
+          filter: filterStillValid ? current.filter : 'all',
+          directory: dirStillValid ? current.directory : null,
+        }
+      })
       await loadList(true)
       showToast(t('organizer.saved'))
-    }, [loadList, showToast, t, updatePreference])
+    }, [loadList, showToast, t])
 
     const closeOrganizer = React.useCallback(() => setOrganizerTab(null), [])
 
@@ -1632,6 +2320,9 @@ export function createDeliverablesPanel(React) {
           next.delete(item.path)
           return next
         })
+        if ((ui.pinnedPaths || []).includes(item.path)) {
+          updatePreference({ pinnedPaths: (ui.pinnedPaths || []).filter((p) => p !== item.path) })
+        }
         if (attachedPathsRef.current.has(item.path)) {
           const nextAttached = new Set(attachedPathsRef.current)
           nextAttached.delete(item.path)
@@ -1664,6 +2355,7 @@ export function createDeliverablesPanel(React) {
 
     const startRename = (item) => {
       if (batchBusy || !item.deleteToken || deletingRef.current.has(item.path)) return
+      justStartedRenameRef.current = true
       const edit = { item, name: item.name, busy: false }
       renameRef.current = edit
       setRenaming(edit)
@@ -1704,6 +2396,9 @@ export function createDeliverablesPanel(React) {
           if (next.delete(edit.item.path)) next.add(body.item.path)
           return next
         })
+        if ((ui.pinnedPaths || []).includes(edit.item.path)) {
+          updatePreference({ pinnedPaths: (ui.pinnedPaths || []).map((p) => (p === edit.item.path ? body.item.path : p)) })
+        }
         if (attachedPathsRef.current.has(edit.item.path)) {
           const nextAttached = new Set(attachedPathsRef.current)
           nextAttached.delete(edit.item.path)
@@ -1750,8 +2445,11 @@ export function createDeliverablesPanel(React) {
 
     const deleteSelected = async () => {
       if (batchBusy) return
-      const files = snapshot.items.filter((item) => selected.has(item.path) && item.deleteToken)
+      const files = visible.filter((item) => selected.has(item.path) && item.deleteToken)
       if (!files.length) return
+      if (files.length > 1 && typeof window !== 'undefined' && typeof window.confirm === 'function') {
+        if (!window.confirm(t('delete.confirmBatch', { n: files.length }))) return
+      }
       setBatchBusy(true)
       let removed = 0
       const successes = new Set()
@@ -1827,36 +2525,72 @@ export function createDeliverablesPanel(React) {
     }
 
     const items = snapshot.items
-    const counts = { all: items.length, present: 0, byKind: Object.create(null) }
-    for (const item of items) {
-      if (item.origin === 'present') counts.present += 1
-      counts.byKind[item.kind] = (counts.byKind[item.kind] || 0) + 1
-    }
-
-    const categories = categoryFilters(items, snapshot.organizer?.preferences, activeLang)
-    const activeCategory = categories.find((filter) => filter.key === ui.filter) || categories.find((filter) => filter.key === 'all')
-    const rawRoots = snapshot.roots.length > 0
-      ? snapshot.roots
-      : (snapshot.organizer?.directories || []).filter((root) => root.enabled !== false)
-    const directories = [
-      { key: '', label: t('organizer.allDirectories'), count: items.length },
-      ...rawRoots.map((root) => ({
-        key: root.path,
-        label: root.label,
-        count: items.filter((item) => inDirectory(item, root.path)).length,
-      })),
-    ]
-    const directory = directories.some((root) => root.key === ui.directory) ? ui.directory : null
-    const normalizedQuery = query.trim().toLowerCase()
-    const visible = items.filter((item) => {
-      if (ui.filterMode === 'directories' ? !inDirectory(item, directory) : !matchesCategory(item, activeCategory)) {
-        return false
+    const pinnedSet = React.useMemo(() => new Set(Array.isArray(ui.pinnedPaths) ? ui.pinnedPaths : []), [ui.pinnedPaths])
+    const parsedSearch = React.useMemo(() => parseSearchQuery(query), [query])
+    const counts = React.useMemo(() => {
+      const c = { all: items.length, present: 0, byKind: Object.create(null) }
+      for (const item of items) {
+        if (item.origin === 'present') c.present += 1
+        c.byKind[item.kind] = (c.byKind[item.kind] || 0) + 1
       }
-      if (normalizedQuery.length === 0) return true
-      const haystack = `${item.name} ${item.description || ''} ${item.sessionTitle || ''} ${item.rootLabel || ''}`.toLowerCase()
-      return haystack.includes(normalizedQuery)
-    })
+      return c
+    }, [items])
+
+    const categories = React.useMemo(
+      () => categoryFilters(items, snapshot.organizer?.preferences, activeLang, false, pinnedSet),
+      [items, snapshot.organizer?.preferences, activeLang, pinnedSet],
+    )
+    const activeCategory = categories.find((filter) => filter.key === ui.filter) || categories.find((filter) => filter.key === 'all')
+    const rawRoots = React.useMemo(
+      () =>
+        snapshot.roots.length > 0
+          ? snapshot.roots
+          : (snapshot.organizer?.directories || []).filter((root) => root.enabled !== false),
+      [snapshot.roots, snapshot.organizer?.directories],
+    )
+    const directories = React.useMemo(
+      () => [
+        { key: '', label: t('organizer.allDirectories'), count: items.length },
+        ...rawRoots.map((root) => ({
+          key: root.path,
+          label: root.label,
+          count: items.filter((item) => inDirectory(item, root.path)).length,
+        })),
+      ],
+      [rawRoots, items, t],
+    )
+    const directory = directories.some((root) => root.key === ui.directory) ? ui.directory : null
+    const visible = React.useMemo(() => {
+      const matched = items.filter((item) => {
+        if (ui.filterMode === 'directories' ? !inDirectory(item, directory) : !matchesCategory(item, activeCategory, pinnedSet)) {
+          return false
+        }
+        return matchesSearchQuery(item, parsedSearch, pinnedSet)
+      })
+      return sortDeliverables(matched, ui.sortBy || 'newest', pinnedSet)
+    }, [items, ui.filterMode, directory, activeCategory, parsedSearch, pinnedSet, ui.sortBy])
     const filters = ui.filterMode === 'directories' ? directories : categories
+
+    // Prune off-filter selections so hidden files can never be trashed accidentally.
+    React.useEffect(() => {
+      if (selected.size === 0) return
+      const visibleSet = new Set(visible.map((entry) => entry.path))
+      let hiddenCount = 0
+      const kept = new Set()
+      for (const path of selected) {
+        if (visibleSet.has(path)) kept.add(path)
+        else hiddenCount += 1
+      }
+      if (hiddenCount > 0) {
+        setSelected(kept)
+        showToast(t('select.hiddenCleared', { n: hiddenCount }))
+      }
+    }, [visible, selected, showToast, t])
+
+    const clearAllFilters = () => {
+      setQuery('')
+      updatePreference({ filter: 'all', directory: null })
+    }
 
     const startSweep = (event, _item, index) => {
       if (event.button !== 0 || batchBusy || renaming?.busy) return
@@ -1999,14 +2733,13 @@ export function createDeliverablesPanel(React) {
           'div',
           { className: 'rd-settings-top' },
           h('span', { className: 'rd-settings-title' }, t('settings.title')),
-          h('button', { type: 'button', className: 'rd-link', onClick: () => setSettingsOpen(false) }, t('settings.back')),
+          h('button', { type: 'button', className: 'rd-link', onClick: () => { setSettingsOpen(false); settingsButtonRef.current?.focus() } }, t('settings.back')),
         ),
         h(
           'div',
           { className: 'rd-settings-card' },
           h('span', { className: 'rd-settings-label' }, t('settings.language')),
           h(GlassSegmentedTabs, {
-            key: 'settings.language-' + resolvedTheme,
             role: 'radiogroup',
             'aria-label': t('settings.language'),
             size: 'xs',
@@ -2022,7 +2755,6 @@ export function createDeliverablesPanel(React) {
           }),
           h('span', { className: 'rd-settings-label' }, t('settings.theme')),
           h(GlassSegmentedTabs, {
-            key: 'settings.theme-' + resolvedTheme,
             role: 'radiogroup',
             'aria-label': t('settings.theme'),
             size: 'xs',
@@ -2038,7 +2770,6 @@ export function createDeliverablesPanel(React) {
           }),
           h('span', { className: 'rd-settings-label' }, t('settings.glass')),
           h(GlassSegmentedTabs, {
-            key: 'settings.glass-' + resolvedTheme,
             role: 'radiogroup',
             'aria-label': t('settings.glass'),
             size: 'xs',
@@ -2120,9 +2851,9 @@ export function createDeliverablesPanel(React) {
           h(
             'div',
             { className: 'rd-avatar-grid', role: 'group', 'aria-label': t('settings.character') },
-            h('button', { type: 'button', className: 'rd-settings-choice rd-avatar-choice', title: t('settings.default'), 'aria-pressed': ui.avatar.kind === 'default', onClick: () => updatePreference({ avatar: normalizeAvatar(null) }) }, h(Icon, { name: 'stack', size: 19 })),
+            h('button', { type: 'button', className: 'rd-settings-choice rd-avatar-choice', title: t('settings.default'), 'aria-label': t('settings.default'), 'aria-pressed': ui.avatar.kind === 'default', onClick: () => { setAvatarDraft(''); updatePreference({ avatar: normalizeAvatar(null) }) } }, h(Icon, { name: 'stack', size: 19 })),
             AVATAR_PRESETS.map((emoji) =>
-              h('button', { key: emoji, type: 'button', className: 'rd-settings-choice rd-avatar-choice', 'aria-pressed': ui.avatar.kind === 'emoji' && ui.avatar.value === emoji, onClick: () => updatePreference({ avatar: { kind: 'emoji', value: emoji } }) }, emoji),
+              h('button', { key: emoji, type: 'button', className: 'rd-settings-choice rd-avatar-choice', 'aria-label': `${t('settings.character')} ${emoji}`, 'aria-pressed': ui.avatar.kind === 'emoji' && ui.avatar.value === emoji, onClick: () => { setAvatarDraft(emoji); updatePreference({ avatar: { kind: 'emoji', value: emoji } }) } }, emoji),
             ),
           ),
           h('label', { className: 'rd-settings-label', htmlFor: 'rd-avatar-custom' }, t('settings.custom')),
@@ -2131,9 +2862,19 @@ export function createDeliverablesPanel(React) {
             type: 'text',
             className: 'rd-settings-custom',
             maxLength: 32,
-            value: ui.avatar.kind === 'emoji' ? ui.avatar.value : '',
+            value: avatarDraft || (ui.avatar.kind === 'emoji' ? ui.avatar.value : ''),
             placeholder: t('settings.customPlaceholder'),
-            onChange: (event) => updatePreference({ avatar: normalizeAvatar({ kind: 'emoji', value: event.target.value }) }),
+            onChange: (event) => {
+              const val = event.target.value
+              setAvatarDraft(val)
+              const nextAvatar = normalizeAvatar({ kind: 'emoji', value: val })
+              setUi((current) => ({ ...current, avatar: nextAvatar }))
+              if (avatarSaveTimerRef.current !== null) window.clearTimeout(avatarSaveTimerRef.current)
+              avatarSaveTimerRef.current = window.setTimeout(() => {
+                avatarSaveTimerRef.current = null
+                updatePreference({ avatar: nextAvatar })
+              }, 300)
+            },
           }),
           h(
             'div',
@@ -2158,6 +2899,91 @@ export function createDeliverablesPanel(React) {
         isFloating ? h('p', { className: 'rd-settings-hint' }, t('settings.outsideHint')) : null,
       )
 
+    const openCtxMenuAt = (event, item) => {
+      event.preventDefault()
+      event.stopPropagation()
+      const vw = typeof window !== 'undefined' ? window.innerWidth : 800
+      const vh = typeof window !== 'undefined' ? window.innerHeight : 600
+      const rect = event.currentTarget?.getBoundingClientRect?.()
+      const rawX = Number.isFinite(event.clientX) && event.clientX > 0 ? event.clientX : rect ? rect.left : vw / 2
+      const rawY = Number.isFinite(event.clientY) && event.clientY > 0 ? event.clientY : rect ? rect.bottom + 4 : vh / 2
+      setCtxMenu({
+        item,
+        x: Math.max(8, Math.min(vw - 210, rawX)),
+        y: Math.max(8, Math.min(vh - 300, rawY)),
+      })
+    }
+
+    const renderContextMenu = () => {
+      if (!ctxMenu) return null
+      const { item, x, y } = ctxMenu
+      const isPinned = pinnedSet.has(item.path)
+      const close = () => setCtxMenu(null)
+      const mdLink = `[${item.name}](${toFileUriForDrag(item.path)})`
+      return h(
+        'div',
+        {
+          className: 'rd-ctx-menu',
+          role: 'menu',
+          style: { left: `${x}px`, top: `${y}px` },
+          onPointerDown: (e) => e.stopPropagation(),
+        },
+        h('button', { type: 'button', role: 'menuitem', className: 'rd-ctx-item', onClick: () => { close(); activate(item) } }, h(Icon, { name: 'eye', size: 13 }), t('preview')),
+        h('button', { type: 'button', role: 'menuitem', className: 'rd-ctx-item', disabled: snapshot.capabilities?.open === false, onClick: () => { close(); void openNative(item) } }, h(Icon, { name: 'app', size: 13 }), t('open')),
+        h('button', { type: 'button', role: 'menuitem', className: 'rd-ctx-item', disabled: snapshot.capabilities?.reveal === false, onClick: () => { close(); void reveal(item) } }, h(Icon, { name: 'folder', size: 13 }), t('reveal')),
+        h('div', { className: 'rd-ctx-sep' }),
+        h('button', { type: 'button', role: 'menuitem', className: 'rd-ctx-item', onClick: () => { close(); togglePin(item) } }, h(Icon, { name: 'pin', size: 13 }), t(isPinned ? 'unpin' : 'pin')),
+        h('button', { type: 'button', role: 'menuitem', className: 'rd-ctx-item', disabled: !item.deleteToken || batchBusy, onClick: () => { close(); startRename(item) } }, h(Icon, { name: 'edit', size: 13 }), t('rename')),
+        h('div', { className: 'rd-ctx-sep' }),
+        h('button', { type: 'button', role: 'menuitem', className: 'rd-ctx-item', onClick: () => { close(); void copyTextValue(item.path, 'copied') } }, h(Icon, { name: 'copy', size: 13 }), t('copyPath')),
+        h('button', { type: 'button', role: 'menuitem', className: 'rd-ctx-item', onClick: () => { close(); void copyTextValue(item.name, 'copiedName') } }, h(Icon, { name: 'doc', size: 13 }), t('menu.copyName')),
+        h('button', { type: 'button', role: 'menuitem', className: 'rd-ctx-item', onClick: () => { close(); void copyTextValue(mdLink, 'copiedMarkdown') } }, h(Icon, { name: 'attach', size: 13 }), t('menu.copyMarkdown')),
+        typeof transport.listForwardTargets === 'function'
+          ? h('button', { type: 'button', role: 'menuitem', className: 'rd-ctx-item', onClick: () => { close(); void openForward(item) } }, h(Icon, { name: 'forwardChat', size: 13 }), t('forward'))
+          : null,
+        typeof transport.askAgent === 'function'
+          ? h('button', { type: 'button', role: 'menuitem', className: 'rd-ctx-item', onClick: () => { close(); void handleAskAgent(item, 'inspect', 'current') } }, h(Icon, { name: 'send', size: 13 }), t('askAgent'))
+          : null,
+        h('div', { className: 'rd-ctx-sep' }),
+        h('button', { type: 'button', role: 'menuitem', className: 'rd-ctx-item is-danger', disabled: !item.deleteToken || batchBusy, onClick: () => { close(); void deleteItem(item) } }, h(Icon, { name: 'trashCute', size: 13 }), t('delete')),
+      )
+    }
+
+    const renderGridCard = (item, index) => {
+      const hue = KIND_COLOR[item.kind] || KIND_COLOR.other
+      const fileUrl = typeof transport.getFileUrl === 'function' && item.kind === 'image' ? transport.getFileUrl(item.path) : null
+      const isPinned = pinnedSet.has(item.path)
+      return h(
+        'button',
+        {
+          key: item.path,
+          type: 'button',
+          role: 'listitem',
+          className: 'rd-grid-card',
+          'data-rd-index': index,
+          'data-active': preview?.path === item.path,
+          draggable: true,
+          onDragStart: (e) => {
+            try {
+              e.dataTransfer.setData('text/plain', item.path)
+              e.dataTransfer.setData('text/uri-list', toFileUriForDrag(item.path))
+            } catch {}
+          },
+          onContextMenu: (e) => openCtxMenuAt(e, item),
+          onClick: () => { setKbIndex(index); activate(item) },
+        },
+        h(
+          'div',
+          { className: 'rd-grid-thumb', style: { '--rd-hue': hue } },
+          fileUrl
+            ? h('img', { src: fileUrl, alt: item.name, loading: 'lazy' })
+            : badgeCodeOf(item),
+        ),
+        h('span', { className: 'rd-grid-name' }, isPinned ? h('span', { className: 'rd-grid-pin', 'aria-hidden': 'true' }, h(Icon, { name: 'pin', size: 11 })) : null, highlightMatches(h, item.name, parsedSearch.terms)),
+        h('span', { className: 'rd-grid-meta' }, [formatBytes(item.bytes), ui.showTime ? relativeTime(item.mtime, nowTick, activeLang) : ''].filter(Boolean).join(' · ')),
+      )
+    }
+
     const renderRow = (item, index) => {
       const hue = KIND_COLOR[item.kind] || KIND_COLOR.other
       const meta = [
@@ -2173,6 +2999,8 @@ export function createDeliverablesPanel(React) {
       const action = pending !== null && pending.endsWith(`:${item.path}`) ? pending : null
       const isAttached = attachedPaths.has(item.path)
       const isActive = preview?.path === item.path
+      const isPinned = pinnedSet.has(item.path)
+      const isSelected = selected.has(item.path)
 
       return h(
         'div',
@@ -2181,20 +3009,33 @@ export function createDeliverablesPanel(React) {
           role: 'listitem',
           key: item.path,
           'data-rd-index': index,
-          'data-selected': selected.has(item.path),
+          'data-selected': isSelected,
           'data-active': isActive,
+          'data-kb-active': kbIndex === index,
+          draggable: renaming?.item.path !== item.path,
+          onDragStart: (e) => {
+            try {
+              e.dataTransfer.setData('text/plain', item.path)
+              e.dataTransfer.setData('text/uri-list', toFileUriForDrag(item.path))
+            } catch {}
+          },
+          onContextMenu: (e) => openCtxMenuAt(e, item),
         },
         selectionMode
           ? h(
               'div',
               { className: 'rd-check-slot' },
-              h(GlassCheckbox, {
-                size: 20,
-                glassDisabled,
-                checked: selected.has(item.path),
-                disabled: batchBusy,
+              h('button', {
+                type: 'button',
+                role: 'checkbox',
+                className: 'rd-gcheck-lite',
+                'aria-checked': isSelected ? 'true' : 'false',
+                disabled: batchBusy || !item.deleteToken,
                 'aria-label': t('select.row', { name: item.name }),
-                onChange: () => toggleSelection(item.path),
+                onClick: (e) => {
+                  e.stopPropagation()
+                  toggleSelection(item.path)
+                },
               }),
             )
           : null,
@@ -2209,9 +3050,9 @@ export function createDeliverablesPanel(React) {
               style: { '--rd-hue': hue },
               title: t('preview'),
               'aria-label': `${t('preview')} — ${item.name}`,
-              onClick: () => activate(item),
+              onClick: () => { setKbIndex(index); activate(item) },
             },
-            KIND_CODE[item.kind] || 'FILE',
+            badgeCodeOf(item),
           ),
           h(
             'div',
@@ -2227,7 +3068,8 @@ export function createDeliverablesPanel(React) {
                     value: renaming.name,
                     disabled: renaming.busy,
                     ref: (node) => {
-                      if (node && document.activeElement !== node && !renaming.busy) {
+                      if (node && justStartedRenameRef.current) {
+                        justStartedRenameRef.current = false
                         node.focus()
                         const dot = node.value.lastIndexOf('.')
                         node.setSelectionRange(0, dot > 0 ? dot : node.value.length)
@@ -2240,7 +3082,7 @@ export function createDeliverablesPanel(React) {
                     },
                     onBlur: () => void commitRename(),
                     onKeyDown: (event) => {
-                      if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                      if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) {
                         event.preventDefault()
                         void commitRename()
                       } else if (event.key === 'Escape') {
@@ -2255,13 +3097,17 @@ export function createDeliverablesPanel(React) {
                     {
                       type: 'button',
                       className: 'rd-name rd-name-button',
-                      title: `${item.path} · ${t('rename.hint')}`,
-                      'aria-label': `${t('rename')} — ${item.name}`,
+                      title: `${item.path}`,
                       disabled: batchBusy,
-                      onClick: () => startRename(item),
+                      onClick: () => { setKbIndex(index); activate(item) },
+                      onDoubleClick: (e) => {
+                        e.stopPropagation()
+                        if (item.deleteToken) startRename(item)
+                      },
                     },
-                    item.name,
+                    highlightMatches(h, item.name, parsedSearch.terms),
                   ),
+              isPinned ? h('span', { className: 'rd-pin-badge' }, t('filter.pinned')) : null,
               item.origin === 'present' ? h('span', { className: 'rd-badge' }, t('origin.present')) : null,
             ),
             h(
@@ -2269,19 +3115,23 @@ export function createDeliverablesPanel(React) {
               {
                 type: 'button',
                 className: 'rd-details',
-                onClick: () => activate(item),
+                onClick: () => { setKbIndex(index); activate(item) },
                 title: item.path,
               },
               h('span', { className: 'rd-meta' }, meta.map((part, partIndex) => h('span', { key: partIndex, className: 'rd-meta-part' }, part))),
-              item.description ? h('span', { className: 'rd-desc' }, item.description) : null,
+              item.description ? h('span', { className: 'rd-desc' }, highlightMatches(h, item.description, parsedSearch.terms)) : null,
             ),
+            Array.isArray(item.tags) && item.tags.length > 0
+              ? h('div', { className: 'rd-tag-row' }, ...item.tags.map((tag) => h('span', { key: tag, className: 'rd-tag' }, tag)))
+              : null,
           ),
         ),
         h(
           'span',
           { className: 'rd-actions' },
+          h('button', { className: 'rd-mini', type: 'button', 'data-pinned': isPinned ? 'true' : 'false', title: t(isPinned ? 'unpin' : 'pin'), 'aria-label': `${t(isPinned ? 'unpin' : 'pin')} — ${item.name}`, onClick: () => togglePin(item) }, h(Icon, { name: 'pin', size: 13 })),
           typeof transport.listForwardTargets === 'function'
-            ? h('button', { className: 'rd-mini', type: 'button', title: t('forward'), 'aria-label': `${t('forward')} — ${item.name}`, onClick: () => void openForward(item) }, h(Icon, { name: 'send', size: 13 }))
+            ? h('button', { className: 'rd-mini', type: 'button', title: t('forward'), 'aria-label': `${t('forward')} — ${item.name}`, onClick: () => void openForward(item) }, h(Icon, { name: 'forwardChat', size: 13 }))
             : null,
           typeof transport.openInHost === 'function'
             ? h('button', { className: 'rd-mini', type: 'button', disabled: action !== null, title: t('openInHost'), 'aria-label': `${t('openInHost')} — ${item.name}`, onClick: () => void openInHost(item) }, h(Icon, { name: 'pane', size: 13 }))
@@ -2294,7 +3144,7 @@ export function createDeliverablesPanel(React) {
             : null,
           h('button', { className: 'rd-mini', type: 'button', disabled: snapshot.capabilities?.open === false || action !== null, title: t('open'), 'aria-label': `${t('open')} — ${item.name}`, onClick: () => void openNative(item) }, h(Icon, { name: 'app', size: 13 })),
           h('button', { className: 'rd-mini', type: 'button', disabled: snapshot.capabilities?.reveal === false || action !== null, title: t('reveal'), 'aria-label': `${t('reveal')} — ${item.name}`, onClick: () => void reveal(item) }, h(Icon, { name: 'folder', size: 13 })),
-          h('button', { className: 'rd-mini', type: 'button', title: t('copyPath'), 'aria-label': `${t('copyPath')} — ${item.name}`, onClick: () => void copyTextValue(item.path, 'copied') }, h(Icon, { name: 'copy', size: 13 })),
+          h('button', { className: 'rd-mini', type: 'button', title: t('menu.more'), 'aria-label': `${t('menu.more')} — ${item.name}`, onClick: (e) => openCtxMenuAt(e, item) }, h(Icon, { name: 'more', size: 13 })),
         ),
         h(
           'button',
@@ -2303,7 +3153,7 @@ export function createDeliverablesPanel(React) {
             className: 'rd-delete',
             title: `${t(deleting === item.path ? 'delete.busy' : 'delete')} — ${item.name}`,
             'aria-label': selectionMode ? t('select.row', { name: item.name }) : `${t('delete')} — ${item.name}`,
-            'aria-pressed': selectionMode ? selected.has(item.path) : undefined,
+            'aria-pressed': selectionMode ? isSelected : undefined,
             disabled: batchBusy || renaming?.item.path === item.path || !item.deleteToken || deletingRef.current.has(item.path),
             onPointerDown: (event) => startSweep(event, item, index),
             onClick: (event) => {
@@ -2312,9 +3162,12 @@ export function createDeliverablesPanel(React) {
                 sweepClickRef.current = false
                 return
               }
-              bubbleHearts(event.currentTarget)
-              if (selectionMode) toggleSelection(item.path)
-              else void deleteItem(item)
+              if (selectionMode) {
+                toggleSelection(item.path)
+              } else {
+                bubbleHearts(event.currentTarget)
+                void deleteItem(item)
+              }
             },
           },
           deleting === item.path ? h('span', { className: 'rd-spinner sm', 'aria-hidden': 'true' }) : h(Icon, { name: 'trashCute', size: 16 }),
@@ -2331,14 +3184,128 @@ export function createDeliverablesPanel(React) {
       ].filter((part) => typeof part === 'string' && part.length > 0).join(' · ')
       const fileUrl = typeof transport.getFileUrl === 'function' ? transport.getFileUrl(item.path) : null
       const isAttached = attachedPaths.has(item.path)
+      const isPinned = pinnedSet.has(item.path)
+      const ext = String(item.ext || '').toLowerCase()
+      const currentIdx = visible.findIndex((entry) => entry.path === item.path)
+      const prevItem = currentIdx > 0 ? visible[currentIdx - 1] : null
+      const nextItem = currentIdx >= 0 && currentIdx < visible.length - 1 ? visible[currentIdx + 1] : null
+      const openSafeLink = (href) => {
+        if (typeof transport.openExternalLink === 'function') void transport.openExternalLink(href)
+        else window.open(href, '_blank', 'noopener,noreferrer')
+      }
+
+      const renderRichTextBody = (text) => {
+        const isMd = ext === 'md' || ext === 'markdown'
+        const isCsv = ext === 'csv' || ext === 'tsv'
+        const isJson = ext === 'json'
+        const isWeb = item.kind === 'web'
+        const toggleLabel = isCsv
+          ? (previewState.view === 'rendered' ? 'previewCode' : 'preview.table')
+          : isJson
+            ? (previewState.view === 'rendered' ? 'previewCode' : 'preview.tree')
+            : (previewState.view === 'rendered' ? 'previewCode' : 'previewRendered')
+
+        let inner
+        if (isWeb) {
+          inner = previewState.view === 'code'
+            ? h('pre', { className: 'rd-text-preview' }, text)
+            : fileUrl
+              ? h('iframe', { className: 'rd-frame', sandbox: 'allow-scripts allow-popups allow-forms allow-modals', src: fileUrl, title: item.name })
+              : h('iframe', { className: 'rd-frame', sandbox: 'allow-scripts', srcDoc: text, title: item.name })
+        } else if (isMd) {
+          inner = previewState.view === 'code'
+            ? h('pre', { className: 'rd-text-preview' }, text)
+            : renderMarkdownPreview(h, text, { onOpenLink: openSafeLink, onCopy: (code) => void copyTextValue(code, 'copiedText') })
+        } else if (isCsv) {
+          inner = previewState.view === 'code'
+            ? h('pre', { className: 'rd-text-preview' }, text)
+            : renderCsvPreview(
+                h,
+                text,
+                ext,
+                csvSort,
+                (col) => setCsvSort((s) => ({ col, dir: s.col === col && s.dir === 'asc' ? 'desc' : 'asc' })),
+                t('preview.truncated'),
+              )
+        } else if (isJson) {
+          inner = previewState.view === 'code'
+            ? h('pre', { className: 'rd-text-preview' }, text)
+            : renderJsonPreview(h, text, jsonCollapsed, (path, next) => setJsonCollapsed((m) => ({ ...m, [path]: next })))
+        } else {
+          inner = h('pre', { className: 'rd-text-preview' }, text)
+        }
+
+        return h(
+          React.Fragment,
+          null,
+          h(
+            'div',
+            { className: 'rd-preview-bar' },
+            h('span', null, formatBytes(item.bytes) || item.name, previewState.data?.truncated ? ` · ${t('preview.truncated')}` : ''),
+            h(
+              'div',
+              { style: { display: 'flex', gap: '6px' } },
+              isWeb || isMd || isCsv || isJson
+                ? h('button', { type: 'button', className: 'rd-mode-pill', onClick: () => setPreviewState((s) => ({ ...s, view: s.view === 'rendered' ? 'code' : 'rendered' })) }, t(toggleLabel))
+                : null,
+              h('button', { type: 'button', className: 'rd-link', onClick: () => void copyTextValue(text, 'copiedText') }, t('copyText')),
+            ),
+          ),
+          inner,
+        )
+      }
+
+      const renderImageBody = (src) =>
+        h(
+          React.Fragment,
+          null,
+          h(
+            'div',
+            { className: 'rd-preview-bar' },
+            h('span', null, `${Math.round(imgZoom * 100)}%`),
+            h(
+              'div',
+              { style: { display: 'flex', gap: '4px' } },
+              h('button', { type: 'button', className: 'rd-link', 'aria-label': t('preview.zoomOut'), onClick: () => setImgZoom((z) => Math.max(0.25, Math.round((z - 0.25) * 100) / 100)) }, '−'),
+              h('button', { type: 'button', className: 'rd-link', onClick: () => setImgZoom(1) }, t('preview.zoomFit')),
+              h('button', { type: 'button', className: 'rd-link', 'aria-label': t('preview.zoomIn'), onClick: () => setImgZoom((z) => Math.min(4, Math.round((z + 0.25) * 100) / 100)) }, '+'),
+            ),
+          ),
+          h(
+            'div',
+            { className: `rd-image-wrap${ext === 'svg' || ext === 'png' || ext === 'webp' ? ' is-checker' : ''}` },
+            h('img', {
+              className: 'rd-image rd-image-zoom',
+              src,
+              alt: item.name,
+              title: item.name,
+              style: imgZoom === 1 ? undefined : { transform: `scale(${imgZoom})` },
+            }),
+          ),
+        )
 
       let body
-      if (fileUrl) {
+      if (item.kind === 'media') {
+        const mediaSrc = fileUrl || previewState.data?.dataUrl
+        if (mediaSrc) {
+          body = h(
+            'div',
+            { className: 'rd-media-wrap' },
+            isAudioExt(ext)
+              ? h('audio', { controls: true, src: mediaSrc, preload: 'metadata' })
+              : h('video', { controls: true, src: mediaSrc, preload: 'metadata' }),
+          )
+        } else if (previewState.status === 'loading') {
+          body = h('div', { className: 'rd-status', role: 'status' }, h('span', { className: 'rd-spinner' }), h('span', null, t('previewLoading')))
+        }
+      } else if (fileUrl) {
         if (item.kind === 'image') {
-          body = h('div', { className: 'rd-image-wrap' }, h('img', { className: 'rd-image', src: fileUrl, alt: item.name, title: item.name }))
+          body = renderImageBody(fileUrl)
+        } else if (typeof previewState.data?.text === 'string') {
+          body = renderRichTextBody(previewState.data.text)
         } else if (item.previewable === true) {
           body = h('iframe', {
-            className: 'rd-frame',
+            className: `rd-frame${item.kind === 'pdf' ? ' rd-frame-pdf' : ''}`,
             src: fileUrl,
             title: item.name,
             ...(item.kind === 'web' ? { sandbox: 'allow-scripts allow-popups allow-forms allow-modals' } : {}),
@@ -2365,38 +3332,9 @@ export function createDeliverablesPanel(React) {
             ),
           )
         } else if (previewState.data?.kind === 'image' && previewState.data?.dataUrl) {
-          body = h('div', { className: 'rd-image-wrap' }, h('img', { className: 'rd-image', src: previewState.data.dataUrl, alt: item.name, title: item.name }))
-        } else if (previewState.data?.kind === 'web' && typeof previewState.data?.text === 'string') {
-          body = h(
-            React.Fragment,
-            null,
-            h(
-              'div',
-              { className: 'rd-preview-bar' },
-              h('span', null, item.name),
-              h(
-                'div',
-                { style: { display: 'flex', gap: '6px' } },
-                h('button', { type: 'button', className: 'rd-link', onClick: () => setPreviewState((s) => ({ ...s, view: s.view === 'rendered' ? 'code' : 'rendered' })) }, t(previewState.view === 'rendered' ? 'previewCode' : 'previewRendered')),
-                h('button', { type: 'button', className: 'rd-link', onClick: () => void copyTextValue(previewState.data.text, 'copiedText') }, t('copyText')),
-              ),
-            ),
-            previewState.view === 'code'
-              ? h('pre', { className: 'rd-text-preview' }, previewState.data.text)
-              : h('iframe', { className: 'rd-frame', sandbox: 'allow-scripts', srcDoc: previewState.data.text, title: item.name }),
-          )
+          body = renderImageBody(previewState.data.dataUrl)
         } else if (typeof previewState.data?.text === 'string') {
-          body = h(
-            React.Fragment,
-            null,
-            h(
-              'div',
-              { className: 'rd-preview-bar' },
-              h('span', null, formatBytes(previewState.data.bytes)),
-              h('button', { type: 'button', className: 'rd-link', onClick: () => void copyTextValue(previewState.data.text, 'copiedText') }, t('copyText')),
-            ),
-            h('pre', { className: 'rd-text-preview' }, previewState.data.text),
-          )
+          body = renderRichTextBody(previewState.data.text)
         } else if (previewState.data?.kind === 'pdf' && previewState.blobUrl) {
           body = h(
             'object',
@@ -2447,11 +3385,14 @@ export function createDeliverablesPanel(React) {
         h(
           'div',
           { className: 'rd-modal-head' },
-          h('span', { className: 'rd-modal-tile', style: { '--rd-hue': hue }, 'aria-hidden': 'true' }, KIND_CODE[item.kind] || 'FILE'),
-          h('span', { className: 'rd-modal-text' }, h('span', { className: 'rd-modal-name' }, item.name), h('span', { className: 'rd-modal-path', title: item.path }, item.path)),
+          h('span', { className: 'rd-modal-tile', style: { '--rd-hue': hue }, 'aria-hidden': 'true' }, badgeCodeOf(item)),
+          h('span', { className: 'rd-modal-text' }, h('span', { className: 'rd-modal-name' }, item.name), h('span', { className: 'rd-modal-path', title: item.path }, middleEllipsis(item.path, 72))),
           h(
             'span',
             { className: 'rd-modal-actions' },
+            h('button', { className: 'rd-mini', type: 'button', disabled: !prevItem, title: t('preview.prev'), 'aria-label': t('preview.prev'), onClick: () => prevItem && setPreview(prevItem) }, h(Icon, { name: 'chevronLeft', size: 14 })),
+            h('button', { className: 'rd-mini', type: 'button', disabled: !nextItem, title: t('preview.next'), 'aria-label': t('preview.next'), onClick: () => nextItem && setPreview(nextItem) }, h(Icon, { name: 'chevronRight', size: 14 })),
+            h('button', { className: 'rd-mini', type: 'button', 'data-pinned': isPinned ? 'true' : 'false', title: t(isPinned ? 'unpin' : 'pin'), 'aria-label': t(isPinned ? 'unpin' : 'pin'), onClick: () => togglePin(item) }, h(Icon, { name: 'pin', size: 14 })),
             fileUrl
               ? h('button', { className: 'rd-mini', type: 'button', title: t('newTab'), 'aria-label': t('newTab'), onClick: () => window.open(fileUrl, '_blank', 'noopener,noreferrer') }, h(Icon, { name: 'external', size: 14 }))
               : null,
@@ -2494,6 +3435,71 @@ export function createDeliverablesPanel(React) {
             )
           : null,
         h('div', { className: 'rd-modal-body' }, body),
+        typeof transport.setItemMeta === 'function' && metaDraft.path === item.path
+          ? h(
+              'div',
+              { className: 'rd-meta-editor' },
+              h(
+                'div',
+                { className: 'rd-meta-row' },
+                h(
+                  'div',
+                  { className: 'rd-tag-composer' },
+                  ...metaDraft.tags.map((tag) =>
+                    h(
+                      'span',
+                      { key: tag, className: 'rd-tag' },
+                      tag,
+                      h('button', {
+                        type: 'button',
+                        'aria-label': `Remove ${tag}`,
+                        onClick: () => {
+                          const next = metaDraft.tags.filter((x) => x !== tag)
+                          void saveItemMeta(item, next, metaDraft.note)
+                        },
+                      }, '×'),
+                    ),
+                  ),
+                  h('input', {
+                    type: 'text',
+                    className: 'rd-meta-input',
+                    placeholder: t('meta.tagsPlaceholder'),
+                    value: metaDraft.tagInput,
+                    maxLength: 32,
+                    onChange: (e) => setMetaDraft((s) => ({ ...s, tagInput: e.target.value })),
+                    onKeyDown: (e) => {
+                      if (e.key === 'Enter' && metaDraft.tagInput.trim()) {
+                        e.preventDefault()
+                        const added = metaDraft.tagInput.trim()
+                        const next = metaDraft.tags.includes(added) ? metaDraft.tags : [...metaDraft.tags, added].slice(0, 10)
+                        setMetaDraft((s) => ({ ...s, tagInput: '', tags: next }))
+                        void saveItemMeta(item, next, metaDraft.note)
+                      }
+                    },
+                  }),
+                ),
+              ),
+              h(
+                'div',
+                { className: 'rd-meta-row' },
+                h('input', {
+                  type: 'text',
+                  className: 'rd-meta-input',
+                  placeholder: t('meta.notePlaceholder'),
+                  value: metaDraft.note,
+                  maxLength: 500,
+                  onChange: (e) => setMetaDraft((s) => ({ ...s, note: e.target.value })),
+                  onKeyDown: (e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      void saveItemMeta(item, metaDraft.tags, metaDraft.note)
+                    }
+                  },
+                }),
+                h('button', { type: 'button', className: 'rd-link', disabled: metaDraft.saving, onClick: () => void saveItemMeta(item, metaDraft.tags, metaDraft.note) }, t('meta.save')),
+              ),
+            )
+          : null,
         h(
           'div',
           { className: 'rd-foot' },
@@ -2517,6 +3523,7 @@ export function createDeliverablesPanel(React) {
             role: 'dialog',
             'aria-modal': 'true',
             'aria-label': item.name,
+            ref: previewDialogRef,
           },
           renderPreviewSurfaceContent(item, { inlineInspector: false }),
         ),
@@ -2575,25 +3582,89 @@ export function createDeliverablesPanel(React) {
           ? h(
               'div',
               { className: 'rd-toast-wrap', key: 'toast' },
-              h(GlassSurface, { variant: 'toast', theme: resolvedTheme, glassDisabled, className: 'rd-toast', role: 'status' }, toast),
+              h(GlassSurface, { variant: 'toast', theme: resolvedTheme, glassDisabled, className: 'rd-toast', role: 'status' }, h(Icon, { name: 'check', size: 13 }), toast),
             )
           : null,
       )
     }
 
+    const viewMode = ui.viewMode || 'list'
+    const groupedEntries = React.useMemo(
+      () => groupDeliverables(visible.slice(0, rowLimit), ui.groupBy || 'day', nowTick, activeLang, ui.showTime, pinnedSet),
+      [visible, rowLimit, ui.groupBy, nowTick, activeLang, ui.showTime, pinnedSet],
+    )
     const rows = []
-    let lastDay = ''
-    for (let index = 0; index < Math.min(visible.length, rowLimit); index += 1) {
-      const item = visible[index]
-      const day = dayKeyOf(item.mtime)
-      if (ui.showTime && day !== lastDay) {
-        lastDay = day
-        rows.push(h('div', { className: 'rd-day', key: `day-${day}-${index}` }, dayLabel(item.mtime, nowTick, activeLang)))
+    if (viewMode === 'grid') {
+      const gridItems = visible.slice(0, rowLimit)
+      rows.push(
+        h('div', { className: 'rd-grid-items', key: 'grid-wrap' }, ...gridItems.map((item, idx) => renderGridCard(item, idx))),
+      )
+    } else {
+      let itemIdx = 0
+      for (const entry of groupedEntries) {
+        if (entry.kind === 'header') {
+          rows.push(h('div', { className: 'rd-day', role: 'presentation', key: entry.key }, entry.label))
+        } else {
+          rows.push(renderRow(entry.item, itemIdx++))
+        }
       }
-      rows.push(renderRow(item, index))
     }
 
     const stats = snapshot.stats
+    const hasTools =
+      typeof transport.findDuplicates === 'function' ||
+      typeof transport.getHistory === 'function' ||
+      typeof transport.getDiagnostics === 'function'
+    const hasActiveFilter = query.trim().length > 0 || (ui.filterMode === 'directories' ? Boolean(directory) : ui.filter !== 'all')
+
+    const paletteCommands = [
+      { id: 'refresh', label: t('palette.refresh'), keywords: 'reload sync', run: () => void loadList(true) },
+      { id: 'theme', label: t('palette.toggleTheme'), keywords: 'dark light auto', run: () => updatePreference({ themeMode: ui.themeMode === 'auto' ? 'light' : ui.themeMode === 'light' ? 'dark' : 'auto' }) },
+      { id: 'glass', label: t('palette.toggleGlass'), keywords: 'liquid frosted', run: () => updatePreference({ glassStyle: ui.glassStyle === 'frosted' ? 'liquid' : 'frosted' }) },
+      { id: 'lang', label: t('palette.toggleLang'), keywords: 'chinese english zh en', run: () => changeLanguage(activeLang === 'zh' ? 'en' : 'zh') },
+      { id: 'organizer', label: t('palette.openOrganizer'), keywords: 'categories folders rules', run: () => openOrganizer(ui.filterMode) },
+      { id: 'settings', label: t('palette.openSettings'), keywords: 'avatar clock weather', run: () => setSettingsOpen(true) },
+      ...(hasTools ? [{ id: 'tools', label: t('palette.openTools'), keywords: 'duplicates history undo diagnostics', run: () => setToolsTab('duplicates') }] : []),
+      { id: 'sort-size', label: `${t('sort.label')}: ${t('sort.size')}`, keywords: 'sort largest', run: () => updatePreference({ sortBy: 'size' }) },
+      { id: 'sort-newest', label: `${t('sort.label')}: ${t('sort.newest')}`, keywords: 'sort time', run: () => updatePreference({ sortBy: 'newest' }) },
+      { id: 'view-grid', label: `${t('view.grid')}`, keywords: 'layout cards', run: () => updatePreference({ viewMode: 'grid' }) },
+      { id: 'view-list', label: `${t('view.list')}`, keywords: 'layout rows', run: () => updatePreference({ viewMode: 'list' }) },
+    ]
+
+    const onListKeyDown = (event) => {
+      if (renaming || event.target?.tagName === 'INPUT' || event.target?.tagName === 'TEXTAREA') return
+      if (visible.length === 0) return
+      if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        setKbIndex((i) => Math.min(visible.length - 1, i + 1))
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        setKbIndex((i) => Math.max(0, i - 1))
+      } else if (event.key === 'Enter' && kbIndex >= 0 && visible[kbIndex]) {
+        event.preventDefault()
+        activate(visible[kbIndex])
+      } else if (event.key === ' ' && kbIndex >= 0 && visible[kbIndex]) {
+        event.preventDefault()
+        setSelectionMode(true)
+        toggleSelection(visible[kbIndex].path)
+      } else if (event.key === 'F2' && kbIndex >= 0 && visible[kbIndex]?.deleteToken) {
+        event.preventDefault()
+        startRename(visible[kbIndex])
+      } else if ((event.key === 'p' || event.key === 'P') && kbIndex >= 0 && visible[kbIndex]) {
+        event.preventDefault()
+        togglePin(visible[kbIndex])
+      } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'c' && kbIndex >= 0 && visible[kbIndex]) {
+        const sel = window.getSelection?.()?.toString()
+        if (!sel) {
+          event.preventDefault()
+          void copyTextValue(visible[kbIndex].path, 'copied')
+        }
+      } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'a') {
+        event.preventDefault()
+        setSelectionMode(true)
+        setSelected(new Set(visible.map((e) => e.path)))
+      }
+    }
 
     const listPaneContent = h(
       React.Fragment,
@@ -2604,7 +3675,7 @@ export function createDeliverablesPanel(React) {
         h(GlassSearchInput, {
           value: query,
           onValueChange: setQuery,
-          placeholder: t('search'),
+          placeholder: t('search.placeholder'),
           clearLabel: t('search.clear'),
           'aria-label': t('search'),
           theme: resolvedTheme,
@@ -2615,7 +3686,6 @@ export function createDeliverablesPanel(React) {
           'div',
           { className: 'rd-filter-top' },
           h(GlassSegmentedTabs, {
-            key: `filter-mode-${resolvedTheme}`,
             role: 'radiogroup',
             'aria-label': t('organizer.title'),
             size: 'xs',
@@ -2636,20 +3706,75 @@ export function createDeliverablesPanel(React) {
         ),
         h(
           'div',
-          { className: 'rd-chips', role: 'group', 'aria-label': t('title') },
-          filters.map((filter) =>
-            h(
-              'button',
-              {
-                key: filter.key,
-                type: 'button',
-                className: 'rd-chip',
-                'aria-pressed': (ui.filterMode === 'directories' ? (directory || '') === filter.key : activeCategory?.key === filter.key) ? 'true' : 'false',
-                onClick: () => selectFilter(filter.key),
+          { className: 'rd-chips-wrap' },
+          h(
+            'div',
+            {
+              className: 'rd-chips',
+              role: 'group',
+              'aria-label': t('title'),
+              ref: chipsRef,
+              onWheel: (e) => {
+                const el = chipsRef.current
+                if (!el || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return
+                if (el.scrollWidth > el.clientWidth) {
+                  el.scrollLeft += e.deltaY
+                  e.preventDefault()
+                }
               },
-              filter.label,
-              h('span', { className: 'rd-chip-n' }, String(filter.count)),
+            },
+            filters.map((filter) =>
+              h(
+                'button',
+                {
+                  key: filter.key,
+                  type: 'button',
+                  className: 'rd-chip',
+                  'aria-pressed': (ui.filterMode === 'directories' ? (directory || '') === filter.key : activeCategory?.key === filter.key) ? 'true' : 'false',
+                  onClick: () => selectFilter(filter.key),
+                },
+                filter.label,
+                h('span', { className: 'rd-chip-n' }, String(filter.count)),
+              ),
             ),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'rd-toolbar-row' },
+          h(
+            'select',
+            {
+              className: 'rd-select-native',
+              'aria-label': t('sort.label'),
+              value: ui.sortBy || 'newest',
+              onChange: (e) => updatePreference({ sortBy: e.target.value }),
+            },
+            ...['newest', 'oldest', 'name', 'size', 'kind', 'presented'].map((opt) =>
+              h('option', { key: opt, value: opt }, t(`sort.${opt}`)),
+            ),
+          ),
+          h(
+            'select',
+            {
+              className: 'rd-select-native',
+              'aria-label': t('group.label'),
+              value: ui.groupBy || 'day',
+              onChange: (e) => updatePreference({ groupBy: e.target.value }),
+            },
+            ...['day', 'kind', 'directory', 'none'].map((opt) =>
+              h('option', { key: opt, value: opt }, t(`group.${opt}`)),
+            ),
+          ),
+          hasActiveFilter
+            ? h('span', { className: 'rd-match-count' }, t('search.matches', { shown: visible.length, total: items.length }))
+            : null,
+          h(
+            'div',
+            { className: 'rd-view-switch', role: 'group', 'aria-label': t('view.list') },
+            h('button', { type: 'button', className: 'rd-view-btn', title: t('view.list'), 'aria-label': t('view.list'), 'aria-pressed': viewMode === 'list', onClick: () => updatePreference({ viewMode: 'list' }) }, h(Icon, { name: 'list', size: 12 })),
+            h('button', { type: 'button', className: 'rd-view-btn', title: t('view.compact'), 'aria-label': t('view.compact'), 'aria-pressed': viewMode === 'compact', onClick: () => updatePreference({ viewMode: 'compact' }) }, h(Icon, { name: 'compact', size: 12 })),
+            h('button', { type: 'button', className: 'rd-view-btn', title: t('view.grid'), 'aria-label': t('view.grid'), 'aria-pressed': viewMode === 'grid', onClick: () => updatePreference({ viewMode: 'grid' }) }, h(Icon, { name: 'grid', size: 12 })),
           ),
         ),
         attachedPaths.size > 0 && typeof transport.attachToChat === 'function'
@@ -2667,9 +3792,9 @@ export function createDeliverablesPanel(React) {
             ? h(
                 'div',
                 { className: 'rd-select-bar', role: 'group', 'aria-label': t('select') },
-                h('strong', { role: 'status' }, t('select.count', { n: items.filter((item) => selected.has(item.path)).length })),
+                h('strong', { role: 'status' }, t('select.count', { n: visible.filter((item) => selected.has(item.path)).length })),
                 h('button', { type: 'button', className: 'rd-link', disabled: batchBusy, title: t('select.all'), onClick: () => setSelected(new Set(visible.map((item) => item.path))) }, t('select.allShort')),
-                h('button', { type: 'button', className: 'rd-icon', disabled: batchBusy, title: t('select.cancel'), onClick: cancelSelection }, h(Icon, { name: 'close', size: 13 })),
+                h('button', { type: 'button', className: 'rd-icon', disabled: batchBusy, title: t('select.cancel'), 'aria-label': t('select.cancel'), onClick: cancelSelection }, h(Icon, { name: 'close', size: 13 })),
                 h(
                   GlassButton,
                   {
@@ -2677,7 +3802,7 @@ export function createDeliverablesPanel(React) {
                     size: 'xs',
                     theme: resolvedTheme,
                     glassDisabled,
-                    disabled: batchBusy || !items.some((item) => selected.has(item.path)),
+                    disabled: batchBusy || !visible.some((item) => selected.has(item.path)),
                     onClick: (event) => {
                       bubbleHearts(event.currentTarget)
                       void deleteSelected()
@@ -2714,7 +3839,7 @@ export function createDeliverablesPanel(React) {
                 h('span', { className: 'rd-empty-hint' }, items.length === 0 ? t('empty.hint') : ''),
                 items.length === 0
                   ? h(GlassButton, { variant: 'clear', size: 'sm', theme: resolvedTheme, glassDisabled, onClick: () => openOrganizer('directories') }, t('organizer.addDirectory'))
-                  : null,
+                  : h(GlassButton, { variant: 'clear', size: 'sm', theme: resolvedTheme, glassDisabled, onClick: clearAllFilters }, t('search.resetFilters')),
               )
             : h(
                 'div',
@@ -2724,6 +3849,8 @@ export function createDeliverablesPanel(React) {
                   tabIndex: 0,
                   ref: listRef,
                   'data-select-mode': selectionMode,
+                  'data-view': viewMode,
+                  onKeyDown: onListKeyDown,
                   onScroll: (event) => {
                     const node = event.currentTarget
                     if (node.scrollHeight - node.scrollTop - node.clientHeight < 160) {
@@ -2750,11 +3877,15 @@ export function createDeliverablesPanel(React) {
           (snapshot.status === 'loading' || snapshot.status === 'idle') && items.length === 0
             ? t('footer.loading')
             : [
-                t('footer.count', { n: stats?.shown ?? items.length }),
+                t((stats?.shown ?? items.length) === 1 ? 'footer.countOne' : 'footer.count', { n: stats?.shown ?? items.length }),
                 stats !== null && stats.roots > 0 ? h('span', { className: 'rd-dot', key: 'd1' }) : null,
-                h('button', { type: 'button', key: 'roots', className: 'rd-root-link', title: t('organizer.edit'), onClick: () => openOrganizer('directories') }, t('footer.roots', { n: stats?.roots || 0 })),
+                h('button', { type: 'button', key: 'roots', className: 'rd-root-link', title: t('organizer.edit'), onClick: () => openOrganizer('directories') }, t((stats?.roots || 0) === 1 ? 'footer.rootsOne' : 'footer.roots', { n: stats?.roots || 0 })),
               ],
         ),
+        h('button', { type: 'button', className: 'rd-icon', 'aria-label': t('palette.open'), title: t('palette.open'), onClick: () => setPaletteOpen(true) }, h(Icon, { name: 'command', size: 13 })),
+        hasTools
+          ? h('button', { type: 'button', className: 'rd-icon', 'aria-label': t('tools.open'), title: t('tools.open'), onClick: () => setToolsTab('duplicates') }, h(Icon, { name: 'wrench', size: 13 }))
+          : null,
         h('span', { className: 'rd-foot-text' }, ui.showTime && snapshot.loadedAt > 0 ? t('footer.updated', { time: clockOf(snapshot.loadedAt) }) : ''),
       ),
     )
@@ -2786,6 +3917,7 @@ export function createDeliverablesPanel(React) {
             type: 'button',
             className: 'rd-target',
             'data-state': target.accountState,
+            'aria-label': stale ? `${t('forward.remove')} — ${target.title || t(`platform.${target.platform}`)}` : undefined,
             disabled: forward.active !== null || (removingForward !== null && removingForward.busy === true),
             onClick: () => (stale ? void removeForwardTarget(target) : void sendForward(target)),
           },
@@ -2879,7 +4011,6 @@ export function createDeliverablesPanel(React) {
         },
         isFloating
           ? h(GlassLayer, {
-              key: `panel-${resolvedTheme}`,
               material: 'clear',
               tint: resolvedTheme === 'dark' ? 0.56 : 0.66,
               blur: 12,
@@ -2945,6 +4076,7 @@ export function createDeliverablesPanel(React) {
                     className: 'rd-icon rd-lang',
                     type: 'button',
                     title: t(activeLang === 'zh' ? 'settings.switchEnglish' : 'settings.switchChinese'),
+                    'aria-label': t(activeLang === 'zh' ? 'settings.switchEnglish' : 'settings.switchChinese'),
                     onClick: () => changeLanguage(activeLang === 'zh' ? 'en' : 'zh'),
                   },
                   activeLang === 'zh' ? 'EN' : '中',
@@ -2956,6 +4088,7 @@ export function createDeliverablesPanel(React) {
                         className: 'rd-icon',
                         type: 'button',
                         title: t('layoutToggle'),
+                        'aria-label': t('layoutToggle'),
                         onClick: () => onLayoutChange(isFloating ? 'embedded' : 'floating'),
                       },
                       h(Icon, { name: 'float', size: 13 }),
@@ -2967,6 +4100,7 @@ export function createDeliverablesPanel(React) {
                     className: 'rd-icon',
                     type: 'button',
                     title: t('refresh'),
+                    'aria-label': t('refresh'),
                     'data-spinning': snapshot.refreshing ? 'true' : 'false',
                     onClick: () => void loadList(true),
                   },
@@ -2979,6 +4113,7 @@ export function createDeliverablesPanel(React) {
                         className: 'rd-icon',
                         type: 'button',
                         title: t('collapse'),
+                        'aria-label': t('collapse'),
                         onClick: toggleCollapsed,
                       },
                       h(Icon, { name: 'chevronDown', size: 15 }),
@@ -2991,8 +4126,25 @@ export function createDeliverablesPanel(React) {
               : isSplitWorkbench
                 ? h(
                     'div',
-                    { className: 'rd-workbench-grid' },
+                    {
+                      className: 'rd-workbench-grid',
+                      style: { '--rd-split-left': `${Math.round(Math.min(0.65, Math.max(0.24, ui.splitRatio || 0.38)) * Math.max(780, panelWidth))}px` },
+                    },
                     h('div', { className: 'rd-workbench-left' }, listPaneContent),
+                    h('button', {
+                      type: 'button',
+                      className: 'rd-split-divider',
+                      role: 'separator',
+                      'aria-orientation': 'vertical',
+                      'aria-label': t('split.resize'),
+                      title: t('split.resize'),
+                      onPointerDown: startSplitResize,
+                      onDoubleClick: () => updatePreference({ splitRatio: 0.38 }),
+                      onKeyDown: (e) => {
+                        if (e.key === 'ArrowLeft') { e.preventDefault(); updatePreference({ splitRatio: Math.max(0.24, Math.round(((ui.splitRatio || 0.38) - 0.03) * 100) / 100) }) }
+                        else if (e.key === 'ArrowRight') { e.preventDefault(); updatePreference({ splitRatio: Math.min(0.65, Math.round(((ui.splitRatio || 0.38) + 0.03) * 100) / 100) }) }
+                      },
+                    }),
                     h(
                       'div',
                       { className: 'rd-workbench-right', 'aria-label': t('workbench.inspector') },
@@ -3020,10 +4172,38 @@ export function createDeliverablesPanel(React) {
         ? h(
             'div',
             { className: 'rd-toast-wrap', key: 'toast' },
-            h(GlassSurface, { variant: 'toast', theme: resolvedTheme, glassDisabled, className: 'rd-toast', role: 'status' }, toast),
+            h(GlassSurface, { variant: 'toast', theme: resolvedTheme, glassDisabled, className: 'rd-toast', role: 'status' }, h(Icon, { name: 'check', size: 13 }), toast),
           )
         : null,
       preview !== null && !isSplitWorkbench ? renderPreviewModal(preview) : null,
+      renderContextMenu(),
+      paletteOpen
+        ? h(CommandPaletteModal, {
+            commands: paletteCommands,
+            items,
+            resolvedTheme,
+            glassDisabled,
+            t,
+            onClose: () => setPaletteOpen(false),
+            onSelectFile: (item) => activate(item),
+          })
+        : null,
+      toolsTab !== null
+        ? h(WorkspaceToolsModal, {
+            initialTab: toolsTab,
+            transport,
+            resolvedTheme,
+            glassDisabled,
+            activeLang,
+            nowTick,
+            t,
+            onClose: () => setToolsTab(null),
+            onPreviewFile: (file) => activate(file),
+            onTrashCopy: (file) => deleteItem(file),
+            onUndoDone: () => { showToast(t('tools.undoDone')); void loadList(true) },
+            onCopy: copyTextValue,
+          })
+        : null,
       organizerTab !== null
         ? h(OrganizerEditorModal, {
             initialTab: organizerTab,

@@ -34,13 +34,18 @@ function detectSurfaceMode(ctx, caps) {
 
 function toFileUrl(filePath) {
   const normalized = String(filePath || '').replace(/\\/g, '/')
+  const encodeSegs = (raw) =>
+    raw
+      .split('/')
+      .map((seg, idx) => (idx === 0 && /^[A-Za-z]:$/.test(seg) ? seg : encodeURIComponent(seg)))
+      .join('/')
   if (/^[A-Za-z]:\//.test(normalized)) {
-    return encodeURI(`file:///${normalized}`)
+    return `file:///${encodeSegs(normalized)}`
   }
   if (normalized.startsWith('/')) {
-    return encodeURI(`file://${normalized}`)
+    return `file://${encodeSegs(normalized)}`
   }
-  return encodeURI(`file:///${normalized}`)
+  return `file:///${encodeSegs(normalized)}`
 }
 
 function extractResultData(res) {
@@ -97,7 +102,13 @@ function createMcpTransport(app, caps, surfaceMode, getLang) {
 
   const transport = {
     list: ({ force } = {}) => callTool('rd_list', { force: Boolean(force) }),
-    readFile: (path) => callTool('rd_read_file', { path }),
+    readFile: async (path) => {
+      const data = await callTool('rd_read_file', { path, compact: true })
+      if (data && !data.dataUrl && data.base64 && data.mime) {
+        data.dataUrl = `data:${String(data.mime).split(';')[0]};base64,${data.base64}`
+      }
+      return data
+    },
     open: (path, action = 'open') => callTool('rd_open_file', { path, action }),
     deleteOne: (path, token) => callTool('rd_delete_file', { path, token }),
     deleteBatch: (files) => callTool('rd_delete_batch', { files }),
@@ -105,6 +116,11 @@ function createMcpTransport(app, caps, surfaceMode, getLang) {
     getOrganizer: () => callTool('rd_get_organizer', {}),
     saveOrganizer: (preferences, revision) => callTool('rd_save_organizer', { preferences, revision }),
     getWeather: () => callTool('rd_get_weather', {}),
+    getDiagnostics: () => callTool('rd_get_diagnostics', {}),
+    findDuplicates: () => callTool('rd_find_duplicates', {}),
+    getHistory: () => callTool('rd_get_history', {}),
+    undoRename: (id) => callTool('rd_undo_rename', { id }),
+    setItemMeta: (path, patch) => callTool('rd_set_meta', { path, ...patch }),
     loadUiPrefs: () => callTool('rd_get_ui_prefs', {}),
     saveUiPrefs: async (patch) => {
       await callTool('rd_save_ui_prefs', { patch })
@@ -186,6 +202,7 @@ function McpAppRoot({ app }) {
 
   const [hostState, setHostState] = React.useState({
     ready: false,
+    connectError: null,
     theme: initialTheme,
     locale: undefined,
     surfaceMode: 'aux_pane',
@@ -227,11 +244,11 @@ function McpAppRoot({ app }) {
       if (!mounted || !args) return
       setHostState((prev) => ({
         ...prev,
-        initialFilter: typeof args.category === 'string' ? args.category : prev.initialFilter,
-        initialQuery: typeof args.query === 'string' ? args.query : prev.initialQuery,
-        initialDirectory: typeof args.directory === 'string' ? args.directory : prev.initialDirectory,
-        initialMode: typeof args.mode === 'string' ? args.mode : prev.initialMode,
-        focusPath: typeof args.focusPath === 'string' ? args.focusPath : prev.focusPath,
+        initialFilter: typeof args.category === 'string' ? args.category : '',
+        initialQuery: typeof args.query === 'string' ? args.query : '',
+        initialDirectory: typeof args.directory === 'string' ? args.directory : '',
+        initialMode: typeof args.mode === 'string' ? args.mode : '',
+        focusPath: typeof args.focusPath === 'string' ? args.focusPath : '',
       }))
     }
     app.ontoolresult = (result) => {
@@ -239,11 +256,11 @@ function McpAppRoot({ app }) {
       const sc = result?.structuredContent
       setHostState((prev) => ({
         ...prev,
-        initialFilter: typeof sc?.initialFilter === 'string' && sc.initialFilter ? sc.initialFilter : prev.initialFilter,
-        initialQuery: typeof sc?.initialQuery === 'string' && sc.initialQuery ? sc.initialQuery : prev.initialQuery,
-        initialDirectory: typeof sc?.initialDirectory === 'string' && sc.initialDirectory ? sc.initialDirectory : prev.initialDirectory,
-        initialMode: typeof sc?.initialMode === 'string' && sc.initialMode ? sc.initialMode : prev.initialMode,
-        focusPath: typeof sc?.focusPath === 'string' && sc.focusPath ? sc.focusPath : prev.focusPath,
+        initialFilter: typeof sc?.initialFilter === 'string' ? sc.initialFilter : '',
+        initialQuery: typeof sc?.initialQuery === 'string' ? sc.initialQuery : '',
+        initialDirectory: typeof sc?.initialDirectory === 'string' ? sc.initialDirectory : '',
+        initialMode: typeof sc?.initialMode === 'string' ? sc.initialMode : '',
+        focusPath: typeof sc?.focusPath === 'string' ? sc.focusPath : '',
         refreshSignal: prev.refreshSignal + 1,
       }))
     }
@@ -260,6 +277,7 @@ function McpAppRoot({ app }) {
         setHostState((prev) => ({
           ...prev,
           ready: true,
+          connectError: null,
           theme: ctx?.theme || prev.theme,
           locale: ctx?.locale || prev.locale,
           surfaceMode,
@@ -269,6 +287,12 @@ function McpAppRoot({ app }) {
       })
       .catch((err) => {
         console.error('MCP App connect failed:', err)
+        if (mounted) {
+          setHostState((prev) => ({
+            ...prev,
+            connectError: err instanceof Error ? err.message : String(err),
+          }))
+        }
       })
 
     return () => {
@@ -308,7 +332,9 @@ function McpAppRoot({ app }) {
             boxShadow: isDark ? '0 14px 32px rgba(0,0,0,0.4)' : '0 14px 32px rgba(0,0,0,0.08)',
           },
         },
-        langRef.current === 'zh' ? '正在打开最近成品…' : 'Loading Recent Deliverables…',
+        hostState.connectError
+          ? (langRef.current === 'zh' ? `连接宿主失败：${hostState.connectError}` : `Failed to connect to host: ${hostState.connectError}`)
+          : (langRef.current === 'zh' ? '正在打开最近成品…' : 'Loading Recent Deliverables…'),
       ),
     )
   }
@@ -331,6 +357,6 @@ function McpAppRoot({ app }) {
   })
 }
 
-const app = new App({ name: 'Recent Deliverables', version: '1.9.1' }, {})
+const app = new App({ name: 'Recent Deliverables', version: '1.10.0' }, {})
 const rootEl = document.getElementById('root')
 createRoot(rootEl).render(React.createElement(McpAppRoot, { app }))

@@ -1,6 +1,6 @@
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
-import { recordActivity } from '../../../packages/core/src/activity-store.js'
+import { recordActivity, resolveDefaultDataDir } from '../../../packages/core/src/activity-store.js'
 import {
   basenameOf,
   collapseAntigravityBrainRoot,
@@ -21,11 +21,19 @@ function readStdin() {
 }
 
 function resolveDataDir() {
-  return (
-    process.env.PLUGIN_DATA ||
-    process.env.RECENT_DELIVERABLES_DATA_DIR ||
-    join(homedir(), '.recent-deliverables')
-  )
+  let host = ''
+  let explicit = ''
+  for (let i = 2; i < process.argv.length; i += 1) {
+    const arg = process.argv[i]
+    if (arg.startsWith('--host=')) host = arg.slice('--host='.length)
+    else if (arg === '--host' && process.argv[i + 1]) host = process.argv[++i]
+    else if (arg.startsWith('--data-dir=')) explicit = arg.slice('--data-dir='.length)
+    else if (arg === '--data-dir' && process.argv[i + 1]) explicit = process.argv[++i]
+  }
+  if (explicit || process.env.PLUGIN_DATA || process.env.RECENT_DELIVERABLES_DATA_DIR || process.env.CLAUDE_PLUGIN_DATA) {
+    return resolveDefaultDataDir(host, explicit)
+  }
+  return resolveDefaultDataDir(host === 'claude' ? 'claude' : '')
 }
 
 function resolvePathCandidate(raw, cwd) {
@@ -122,9 +130,10 @@ async function main() {
   const files = extractFilePaths(payload)
   const { isExplicitArtifact, description } = extractArtifactMeta(payload)
   const sessionId = payload?.conversationId || payload?.session_id || ''
-  const titleHint = typeof payload?.lastUserInput === 'string'
-    ? payload.lastUserInput.trim().replace(/\s+/g, ' ').slice(0, 60)
-    : ''
+  // Avoid leaking raw user prompts into file metadata; prefer explicit title or workspace folder name.
+  const titleHint = typeof payload?.sessionTitle === 'string' && payload.sessionTitle.trim()
+    ? payload.sessionTitle.trim().slice(0, 80)
+    : (roots[0]?.label ? String(roots[0].label).slice(0, 80) : '')
 
   const declared = files
     .filter((p) => {

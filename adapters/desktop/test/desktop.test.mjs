@@ -70,4 +70,56 @@ test('Desktop Companion server authenticates requests and serves deliverables RE
   assert.equal(orgRes.status, 200)
   const org = await orgRes.json()
   assert.equal(org.directories.length, 1)
+
+  // v1.10.0: Range streaming, HEAD, ETag 304, POST-only open, prefs init header, and tools routes.
+  const rangeRes = await fetch(
+    `${instance.baseUrl}/api/recent-deliverables.file?path=${encodeURIComponent(renamed.item.path)}`,
+    { headers: { ...headers, range: 'bytes=0-6' } },
+  )
+  assert.equal(rangeRes.status, 206)
+  assert.equal(await rangeRes.text(), '# Deskt')
+  const etag = rangeRes.headers.get('etag')
+  assert.ok(etag)
+
+  const notMod = await fetch(
+    `${instance.baseUrl}/api/recent-deliverables.file?path=${encodeURIComponent(renamed.item.path)}`,
+    { headers: { ...headers, 'if-none-match': etag } },
+  )
+  assert.equal(notMod.status, 304)
+
+  const headRes = await fetch(
+    `${instance.baseUrl}/api/recent-deliverables.file?path=${encodeURIComponent(renamed.item.path)}`,
+    { method: 'HEAD', headers },
+  )
+  assert.equal(headRes.status, 200)
+  assert.equal(await headRes.text(), '')
+
+  const badOpen = await fetch(
+    `${instance.baseUrl}/api/recent-deliverables.open?path=${encodeURIComponent(renamed.item.path)}`,
+    { method: 'GET', headers },
+  )
+  assert.equal(badOpen.status, 405)
+
+  const prefsGet = await fetch(`${instance.baseUrl}/api/recent-deliverables.prefs`, { headers })
+  assert.equal(prefsGet.headers.get('x-rd-prefs-initialized'), '1')
+
+  const metaRes = await fetch(`${instance.baseUrl}/api/recent-deliverables.meta`, {
+    method: 'POST',
+    headers: { ...headers, 'content-type': 'application/json' },
+    body: JSON.stringify({ path: renamed.item.path, tags: ['desktop'], note: 'Verified' }),
+  })
+  assert.equal(metaRes.status, 200)
+  assert.deepEqual((await metaRes.json()).tags, ['desktop'])
+
+  const diagRes = await fetch(`${instance.baseUrl}/api/recent-deliverables.diagnostics`, { headers })
+  assert.equal(diagRes.status, 200)
+  assert.equal((await diagRes.json()).nodeVersion, process.version)
+
+  const dupRes = await fetch(`${instance.baseUrl}/api/recent-deliverables.duplicates`, { headers })
+  assert.equal(dupRes.status, 200)
+  assert.equal((await dupRes.json()).groups.length, 0)
+
+  const histRes = await fetch(`${instance.baseUrl}/api/recent-deliverables.history`, { headers })
+  assert.equal(histRes.status, 200)
+  assert.ok((await histRes.json()).entries.length >= 1)
 })

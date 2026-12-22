@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
@@ -101,5 +101,10 @@ test('VS Code / Qoder IDE extension bundle activates, resolves webview, and hand
 
   await messageHandler({ id: '3', method: 'openInHost', params: { path: item.path } })
   assert.equal(openedUris.length, 1)
-  assert.equal(openedUris[0].fsPath, item.path)
+  assert.equal(openedUris[0].fsPath, await realpath(item.path))
+
+  // Security: openInHost must reject paths outside known workspace roots.
+  await messageHandler({ id: '4', method: 'openInHost', params: { path: '/etc/hosts' } })
+  const deniedMsg = posted.find((m) => m.id === '4')
+  assert.equal(deniedMsg?.error?.status, 403)
 })

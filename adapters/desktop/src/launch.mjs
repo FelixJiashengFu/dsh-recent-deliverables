@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { join } from 'node:path'
 import { startDesktopServer } from './server.js'
 import { openPath } from '../../../packages/core/src/desktop.js'
@@ -15,6 +15,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
     if (arg.startsWith('--port=')) opts.port = Number(arg.slice('--port='.length)) || 0
+    else if (arg === '--port' && argv[i + 1]) opts.port = Number(argv[++i]) || 0
     else if (arg.startsWith('--watch=')) opts.watchDirs.push(arg.slice('--watch='.length))
     else if (arg === '--watch' && argv[i + 1]) opts.watchDirs.push(argv[++i])
     else if (arg === '--no-browser') opts.noBrowser = true
@@ -40,6 +41,14 @@ function findChromiumBrowser() {
       '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     ]
     return candidates.find((p) => existsSync(p)) || null
+  }
+  if (process.platform === 'linux') {
+    for (const cmd of ['microsoft-edge', 'google-chrome', 'chromium', 'chromium-browser']) {
+      try {
+        const found = execFileSync('which', [cmd], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+        if (found && existsSync(found)) return found
+      } catch {}
+    }
   }
   return null
 }

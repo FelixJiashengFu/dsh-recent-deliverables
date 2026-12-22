@@ -1,8 +1,56 @@
 import { execFile, spawn } from 'node:child_process'
-import { dirname, resolve } from 'node:path'
+import { mkdir, rename, stat, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
+const COMMAND_TIMEOUT_MS = 15000
+
+async function linuxFreedesktopTrash(paths) {
+  const base = process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share')
+  const filesDir = join(base, 'Trash', 'files')
+  const infoDir = join(base, 'Trash', 'info')
+  await mkdir(filesDir, { recursive: true })
+  await mkdir(infoDir, { recursive: true })
+  const pad = (n) => String(n).padStart(2, '0')
+  const now = new Date()
+  const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
+  for (const raw of paths) {
+    const src = resolve(raw)
+    const name = basename(src)
+    let targetName = name
+    for (let i = 1; i < 1000; i += 1) {
+      const candidate = join(filesDir, targetName)
+      const exists = await stat(candidate).then(() => true).catch(() => false)
+      if (!exists) break
+      targetName = `${name}.${i}`
+    }
+    const encoded = src.split('/').map(encodeURIComponent).join('/')
+    const info = `[Trash Info]\nPath=${encoded}\nDeletionDate=${stamp}\n`
+    await writeFile(join(infoDir, `${targetName}.trashinfo`), info, { mode: 0o600 })
+    await rename(src, join(filesDir, targetName))
+  }
+}
+
+/**
+ * Probe which trash backend is currently available on this system (for diagnostics).
+ */
+export async function detectTrashBackend() {
+  try {
+    await import('trash')
+    return 'npm:trash'
+  } catch {
+    if (process.platform === 'win32') return 'win32:recycle-bin'
+    if (process.platform === 'darwin') return 'darwin:finder'
+    try {
+      await execFileAsync('gio', ['--version'], { timeout: 3000 })
+      return 'linux:gio'
+    } catch {
+      return 'linux:freedesktop-fallback'
+    }
+  }
+}
 
 function runDetached(command, args) {
   return new Promise((res, rej) => {
@@ -37,12 +85,13 @@ export async function openPath(targetPath) {
       {
         env: { ...process.env, RD_TARGET_PATH: full },
         windowsHide: true,
+        timeout: COMMAND_TIMEOUT_MS,
       },
     )
     return
   }
   if (process.platform === 'darwin') {
-    await execFileAsync('open', [full])
+    await execFileAsync('open', [full], { timeout: COMMAND_TIMEOUT_MS })
     return
   }
   await runDetached('xdg-open', [full])
@@ -59,7 +108,7 @@ export async function revealPath(targetPath) {
     return
   }
   if (process.platform === 'darwin') {
-    await execFileAsync('open', ['-R', full])
+    await execFileAsync('open', ['-R', full], { timeout: COMMAND_TIMEOUT_MS })
     return
   }
   await runDetached('xdg-open', [dirname(full)])
@@ -87,6 +136,7 @@ async function nativeTrash(paths) {
       {
         env: { ...process.env, RD_TRASH_JSON: JSON.stringify(list) },
         windowsHide: true,
+        timeout: COMMAND_TIMEOUT_MS,
       },
     )
     return
@@ -98,10 +148,19 @@ async function nativeTrash(paths) {
     await execFileAsync(
       'osascript',
       ['-e', 'on run argv', ...applescript.split('\n').flatMap((line) => ['-e', line]), '-e', 'end run', ...list],
+      { timeout: COMMAND_TIMEOUT_MS },
     )
     return
   }
-  await execFileAsync('gio', ['trash', '--', ...list])
+  try {
+    await execFileAsync('gio', ['trash', '--', ...list], { timeout: COMMAND_TIMEOUT_MS })
+  } catch (err) {
+    if (err?.code === 'ENOENT') {
+      await linuxFreedesktopTrash(list)
+      return
+    }
+    throw err
+  }
 }
 
 /**

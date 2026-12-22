@@ -5,8 +5,12 @@ import { randomUUID } from 'node:crypto'
 
 export function validFileName(value) {
   return typeof value === 'string' && value.length > 0 && value !== '.' && value !== '..' &&
-    !/[<>:"/\\|?*\u0000-\u001f]/.test(value) && !/[. ]$/.test(value) &&
+    !/[<>:"/\\|?*\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(value) && !/[. ]$/.test(value) &&
     !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(value) && Buffer.byteLength(value, 'utf8') <= 255
+}
+
+export function aliasKeyOf(path) {
+  return process.platform === 'win32' ? String(path || '').toLowerCase() : String(path || '')
 }
 
 export function entryKey(info) {
@@ -20,6 +24,31 @@ export async function prepareRename(from, to, expectedKey) {
   const original = await lstat(from)
   if (entryKey(original) !== expectedKey) throw operationError('FILE_CHANGED')
   if (!original.isFile() && !original.isSymbolicLink()) throw operationError('NOT_FILE')
+
+  // Case-only rename on case-insensitive filesystems (e.g., Report.pdf -> report.pdf on macOS/Windows).
+  if (from !== to && from.toLowerCase() === to.toLowerCase()) {
+    let existing = null
+    try { existing = await lstat(to) } catch (err) { if (err.code !== 'ENOENT') throw err }
+    if (existing && existing.dev === original.dev && existing.ino === original.ino) {
+      const hop = `${dirname(from)}/.rd-case-${randomUUID()}`
+      await rename(from, hop)
+      return {
+        async rollback() {
+          await rename(hop, from).catch(() => {})
+        },
+        async commit() {
+          const current = await lstat(hop)
+          if (current.dev !== original.dev || current.ino !== original.ino || current.size !== original.size ||
+              current.mtimeMs !== original.mtimeMs || current.mode !== original.mode) {
+            await rename(hop, from).catch(() => {})
+            throw operationError('FILE_CHANGED')
+          }
+          await rename(hop, to)
+        },
+      }
+    }
+  }
+
   let made
   const rollback = async () => {
     try {
@@ -83,10 +112,22 @@ export async function saveAliases(file, aliases) {
 export function followAlias(aliases, path) {
   const visited = new Set()
   let current = path
-  while (aliases.has(current)) {
-    if (visited.has(current)) return path
-    visited.add(current)
-    current = aliases.get(current)
+  const isWin = process.platform === 'win32'
+  const lookup = (key) => {
+    if (aliases.has(key)) return aliases.get(key)
+    if (!isWin) return undefined
+    const lower = String(key).toLowerCase()
+    for (const [k, v] of aliases) {
+      if (String(k).toLowerCase() === lower) return v
+    }
+    return undefined
   }
-  return current
+  for (;;) {
+    const next = lookup(current)
+    if (next === undefined) return current
+    const visitKey = aliasKeyOf(current)
+    if (visited.has(visitKey)) return path
+    visited.add(visitKey)
+    current = next
+  }
 }

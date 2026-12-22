@@ -120,6 +120,36 @@ export function createHttpTransport(baseUrl = '', authToken = '', options = {}) 
         body: JSON.stringify({ preferences, revision }),
       }),
     getWeather: () => requestJson('api/recent-deliverables.weather'),
+    getDiagnostics: () => requestJson('api/recent-deliverables.diagnostics'),
+    findDuplicates: () => requestJson('api/recent-deliverables.duplicates'),
+    getHistory: () => requestJson('api/recent-deliverables.history'),
+    undoRename: (id) =>
+      requestJson('api/recent-deliverables.undo-rename', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id }),
+      }),
+    setItemMeta: (path, patch) =>
+      requestJson('api/recent-deliverables.meta', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ path, ...patch }),
+      }),
+    fetchText: async (path, { maxBytes = 2 * 1024 * 1024 } = {}) => {
+      const targetUrl = `${url('api/recent-deliverables.file')}?path=${encodeURIComponent(path)}${authToken ? `&token=${encodeURIComponent(authToken)}` : ''}`
+      const response = await fetch(targetUrl, {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: headers({ range: `bytes=0-${Math.max(1, maxBytes - 1)}` }),
+      })
+      if (!response.ok && response.status !== 206) {
+        throw new Error(`HTTP ${response.status}`)
+      }
+      const text = await response.text()
+      const totalHeader = response.headers.get('content-range')
+      const total = totalHeader ? Number.parseInt(totalHeader.split('/')[1] || '0', 10) : text.length
+      return { text, truncated: Number.isFinite(total) && total > maxBytes }
+    },
     async loadUiPrefs() {
       const localRaw = readLocalPrefs()
       try {

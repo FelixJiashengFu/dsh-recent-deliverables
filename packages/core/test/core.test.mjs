@@ -231,3 +231,106 @@ test('DeliverablesService list({ force: true }) bypasses filesystem scan cache',
   assert.equal((await service.list()).items.length, 1)
   assert.equal((await service.list({ force: true })).items.length, 2)
 })
+
+test('v1.10.0: meta tags/notes, undoRename, findDuplicates, getDiagnostics, and junk guard', async (t) => {
+  const { parseByteRange } = await import('../src/http-media.js')
+  const { resolveDefaultDataDir } = await import('../src/activity-store.js')
+  const { validFileName } = await import('../src/file-operations.js')
+  const { expandHome } = await import('../src/logic.js')
+
+  const base = await mkdtemp(join(tmpdir(), 'rd-v110-'))
+  t.after(() => rm(base, { recursive: true, force: true }))
+  const ws = join(base, 'ws')
+  const dataDir = join(base, 'data')
+  await mkdir(ws)
+  const fA = join(ws, 'alpha.md')
+  const fB = join(ws, 'alpha-copy.md')
+  const fC = join(ws, 'unique.md')
+  await writeFile(fA, '# Same content\n'.repeat(20))
+  await writeFile(fB, '# Same content\n'.repeat(20))
+  await writeFile(fC, '# Different content')
+
+  const service = createDeliverablesService({
+    config: { cacheMs: 0 },
+    dataDir,
+    hostAdapter: { getAutoRoots: async () => [{ path: ws, label: 'WS' }] },
+  })
+
+  // Metadata tags/notes
+  const meta = await service.setItemMeta(fA, { tags: ['paper', 'final', 'paper'], note: 'Ready to share' })
+  assert.deepEqual(meta.tags, ['paper', 'final'])
+  assert.equal(meta.note, 'Ready to share')
+
+  const listed = await service.list({ force: true })
+  const alpha = listed.items.find((i) => i.path === fA)
+  assert.deepEqual(alpha.tags, ['paper', 'final'])
+  assert.equal(alpha.note, 'Ready to share')
+
+  // Duplicate detection
+  const dup = await service.findDuplicates()
+  assert.equal(dup.groups.length, 1)
+  assert.equal(dup.groups[0].files.length, 2)
+  assert.ok(dup.wastedBytes > 0)
+
+  // Rename migrates meta + history supports undoRename
+  const renamed = await service.rename(fA, alpha.deleteToken, 'alpha-renamed.md')
+  assert.deepEqual(renamed.item.tags, ['paper', 'final'])
+  const hist = await service.getHistory()
+  const entry = hist.entries.find((e) => e.action === 'rename' && e.name === 'alpha-renamed.md')
+  assert.ok(entry)
+  const undone = await service.undoRename(entry.id)
+  assert.equal(undone.item.name, 'alpha.md')
+
+  // Diagnostics
+  const diag = await service.getDiagnostics()
+  assert.equal(diag.nodeVersion, process.version)
+  assert.ok(diag.trashBackend)
+  assert.equal(diag.stores.meta.ok, true)
+  assert.equal(diag.roots.filter((r) => r.available).length, 1)
+
+  // Junk guard on presentDeliverable
+  const junkFile = join(ws, '.DS_Store')
+  await writeFile(junkFile, 'junk')
+  await assert.rejects(() => service.presentDeliverable({ path: junkFile }), (e) => e.code === 'forbidden')
+
+  // Concurrent recordActivity writes do not lose updates
+  const actFile = join(dataDir, 'concurrent-activity.json')
+  await Promise.all([
+    recordActivity(actFile, { declared: [{ path: fA, description: 'one' }] }),
+    recordActivity(actFile, { declared: [{ path: fB, description: 'two' }] }),
+    recordActivity(actFile, { declared: [{ path: fC, description: 'three' }] }),
+  ])
+  const act = await loadActivity(actFile)
+  assert.equal(act.declared.length, 3)
+
+  // Byte ranges, filename bidi/DEL guard, shared dataDir, expandHome
+  assert.deepEqual(parseByteRange('bytes=0-3', 10), { start: 0, end: 3 })
+  assert.deepEqual(parseByteRange('bytes=-4', 10), { start: 6, end: 9 })
+  assert.deepEqual(parseByteRange('bytes=7-', 10), { start: 7, end: 9 })
+  assert.equal(parseByteRange('bytes=12-20', 10), 'unsatisfiable')
+  assert.equal(validFileName('evil\u202epdf.exe'), false)
+  assert.equal(validFileName('bad\u007fname.txt'), false)
+  assert.ok(resolveDefaultDataDir('claude').endsWith('claude'))
+  assert.ok(expandHome('~/demo').endsWith('demo'))
+})
+
+test('v1.10.0: prefs-store defaults align with UI and persist sorting/grouping/pinning', async (t) => {
+  const base = await mkdtemp(join(tmpdir(), 'rd-prefs-v110-'))
+  t.after(() => rm(base, { recursive: true, force: true }))
+  const store = createPrefsStore(join(base, 'ui-prefs.json'))
+  const defaults = await store.get()
+  assert.equal(defaults.showClock, false)
+  assert.equal(defaults.showWeather, false)
+  const saved = await store.save({
+    sortBy: 'size',
+    groupBy: 'kind',
+    viewMode: 'grid',
+    splitRatio: 0.45,
+    pinnedPaths: ['/tmp/a.pdf', '/tmp/a.pdf', '/tmp/b.md'],
+  })
+  assert.equal(saved.sortBy, 'size')
+  assert.equal(saved.groupBy, 'kind')
+  assert.equal(saved.viewMode, 'grid')
+  assert.equal(saved.splitRatio, 0.45)
+  assert.deepEqual(saved.pinnedPaths, ['/tmp/a.pdf', '/tmp/b.md'])
+})

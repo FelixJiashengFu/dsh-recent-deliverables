@@ -19,6 +19,7 @@ window.addEventListener('message', (event) => {
   if (typeof msg.id === 'string' && pending.has(msg.id)) {
     const entry = pending.get(msg.id)
     pending.delete(msg.id)
+    if (entry.timer) clearTimeout(entry.timer)
     if (msg.error) {
       const err = new Error(msg.error.message || 'rpc-failed')
       err.code = msg.error.code
@@ -31,17 +32,35 @@ window.addEventListener('message', (event) => {
   }
 })
 
-function rpc(method, params = {}) {
+function rpc(method, params = {}, timeoutMs = 30000) {
   return new Promise((resolve, reject) => {
     const id = `rd-${++seq}`
-    pending.set(id, { resolve, reject })
+    const timer = setTimeout(() => {
+      pending.delete(id)
+      reject(new Error(`RPC timeout: ${method}`))
+    }, timeoutMs)
+    pending.set(id, { resolve, reject, timer })
     vscode.postMessage({ id, method, params })
   })
 }
 
+window.addEventListener('pagehide', () => {
+  for (const [, entry] of pending) {
+    if (entry.timer) clearTimeout(entry.timer)
+    entry.reject(new Error('webview-closed'))
+  }
+  pending.clear()
+})
+
 const transport = {
   list: ({ force } = {}) => rpc('list', { force: Boolean(force) }),
-  readFile: (path) => rpc('readFile', { path }),
+  readFile: async (path) => {
+    const data = await rpc('readFile', { path })
+    if (data && !data.dataUrl && data.base64 && data.mime) {
+      data.dataUrl = `data:${String(data.mime).split(';')[0]};base64,${data.base64}`
+    }
+    return data
+  },
   open: (path, action = 'open') => rpc('open', { path, action }),
   openInHost: (item) => rpc('openInHost', { path: item.path }),
   deleteOne: (path, token) => rpc('deleteOne', { path, token }),
@@ -50,6 +69,11 @@ const transport = {
   getOrganizer: () => rpc('getOrganizer'),
   saveOrganizer: (preferences, revision) => rpc('saveOrganizer', { preferences, revision }),
   getWeather: () => rpc('getWeather'),
+  getDiagnostics: () => rpc('getDiagnostics'),
+  findDuplicates: () => rpc('findDuplicates'),
+  getHistory: () => rpc('getHistory'),
+  undoRename: (id) => rpc('undoRename', { id }),
+  setItemMeta: (path, patch) => rpc('setItemMeta', { path, ...patch }),
   loadUiPrefs: () => rpc('loadUiPrefs'),
   saveUiPrefs: (patch) => rpc('saveUiPrefs', { patch }),
 }
@@ -77,6 +101,7 @@ function VsCodeRoot({ locale }) {
   return React.createElement(DeliverablesPanel, {
     transport,
     layout: 'embedded',
+    hostName: 'vscode',
     hostLocale: locale,
     theme,
     refreshSignal,

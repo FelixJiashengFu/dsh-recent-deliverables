@@ -128,12 +128,32 @@ export function normalizeAvatar(value) {
   return { kind: 'default', value: '' }
 }
 
+const VALID_SORT_BY = ['newest', 'oldest', 'name', 'size', 'kind', 'presented']
+const VALID_GROUP_BY = ['day', 'none', 'kind', 'directory']
+const VALID_VIEW_MODE = ['list', 'compact', 'grid']
+
+function normalizePathArray(value, cap) {
+  if (!Array.isArray(value)) return []
+  const seen = new Set()
+  const out = []
+  for (const item of value) {
+    if (typeof item !== 'string') continue
+    const trimmed = item.trim().slice(0, 4096)
+    if (!trimmed || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    out.push(trimmed)
+    if (out.length >= cap) break
+  }
+  return out
+}
+
 export function normalizeUiState(value) {
   const parsed = value !== null && typeof value === 'object' ? value : {}
   const filter = typeof parsed.filter === 'string' ? parsed.filter : 'all'
   const allowed =
     filter === 'all' ||
     filter === 'present' ||
+    filter === 'pinned' ||
     KIND_FILTERS.includes(filter) ||
     /^custom-[a-z0-9-]{1,80}$/.test(filter)
   return {
@@ -166,6 +186,15 @@ export function normalizeUiState(value) {
     language: parsed.language === 'zh' || parsed.language === 'en' ? parsed.language : 'auto',
     themeMode: parsed.themeMode === 'light' || parsed.themeMode === 'dark' ? parsed.themeMode : 'auto',
     glassStyle: parsed.glassStyle === 'frosted' ? 'frosted' : 'liquid',
+    sortBy: VALID_SORT_BY.includes(parsed.sortBy) ? parsed.sortBy : 'newest',
+    groupBy: VALID_GROUP_BY.includes(parsed.groupBy) ? parsed.groupBy : 'day',
+    viewMode: VALID_VIEW_MODE.includes(parsed.viewMode) ? parsed.viewMode : 'list',
+    splitRatio:
+      Number.isFinite(parsed.splitRatio) && parsed.splitRatio >= 0.24 && parsed.splitRatio <= 0.68
+        ? Math.round(parsed.splitRatio * 1000) / 1000
+        : 0.38,
+    pinnedPaths: normalizePathArray(parsed.pinnedPaths, 200),
+    recentPaths: normalizePathArray(parsed.recentPaths, 10),
     avatar: normalizeAvatar(parsed.avatar),
   }
 }
@@ -235,9 +264,10 @@ export function blankOrganizer() {
   }
 }
 
-export function matchesCategory(item, filter) {
+export function matchesCategory(item, filter, pinnedSet = null) {
   if (!filter || filter.key === 'all') return true
   if (filter.key === 'present') return item.origin === 'present'
+  if (filter.key === 'pinned') return Boolean(pinnedSet?.has(item.path))
   if (!filter.custom) return item.kind === filter.key
   let ext = ''
   if (typeof item.ext === 'string') {
@@ -265,20 +295,28 @@ export function inDirectory(item, directory) {
   return root === '/' ? path.startsWith('/') : path === root || path.startsWith(`${root}/`)
 }
 
-export function categoryFilters(items, preferences, lang, includeEmpty = false) {
+export function categoryFilters(items, preferences, lang, includeEmpty = false, pinnedSet = null) {
   const config = preferences?.categories || blankOrganizer().categories
   const names = new Map(config.names.map((item) => [item.id, item.label]))
   const ranks = new Map(config.order.map((id, index) => [id, index]))
-  return ['all', 'present', ...KIND_FILTERS]
+  const baseKeys = pinnedSet && pinnedSet.size > 0 && !includeEmpty
+    ? ['all', 'pinned', 'present', ...KIND_FILTERS]
+    : ['all', 'present', ...KIND_FILTERS]
+  return baseKeys
     .map((key) => ({
       key,
-      label: names.get(key) || translate(lang, key === 'all' ? 'filter.all' : key === 'present' ? 'filter.present' : `kind.${key}`),
+      label:
+        names.get(key) ||
+        translate(
+          lang,
+          key === 'all' ? 'filter.all' : key === 'present' ? 'filter.present' : key === 'pinned' ? 'filter.pinned' : `kind.${key}`,
+        ),
     }))
     .concat(config.custom.map((custom) => ({ key: custom.id, label: names.get(custom.id) || custom.name, custom })))
     .map((filter, index) => ({
       ...filter,
       defaultRank: index,
-      count: items.filter((item) => matchesCategory(item, filter)).length,
+      count: items.filter((item) => matchesCategory(item, filter, pinnedSet)).length,
     }))
     .filter((filter) => includeEmpty || (!config.hidden.includes(filter.key) && (filter.count > 0 || filter.key === 'all' || filter.custom)))
     .sort((a, b) => (ranks.get(a.key) ?? (1000 + a.defaultRank)) - (ranks.get(b.key) ?? (1000 + b.defaultRank)))

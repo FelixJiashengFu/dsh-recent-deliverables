@@ -2706,10 +2706,13 @@ function createEngine(): GlassEngine | null {
     // The same layers and the same uniforms as the frame on the canvas: nothing to draw.
     if (fresh && on.sent.length === sent.length && sent.every((value, i) => value === on.sent[i])) return
     on.sent = sent.slice()
-    // The shared GL canvas only grows; each view is drawn into its bottom-left corner.
+    // Resize the shared GL canvas up on demand, and shrink back when drastically oversized.
     if (glCanvas.width < devW || glCanvas.height < devH) {
       glCanvas.width = Math.max(glCanvas.width, devW)
       glCanvas.height = Math.max(glCanvas.height, devH)
+    } else if (views.size <= 1 && (glCanvas.width > Math.max(devW * 2, 1024) || glCanvas.height > Math.max(devH * 2, 1024))) {
+      glCanvas.width = Math.max(devW, 256)
+      glCanvas.height = Math.max(devH, 256)
     }
     gl.viewport(0, 0, devW, devH)
     // What lies beneath, what rides on top and what surrounds the glass: the pictures taken on
@@ -3108,11 +3111,14 @@ function createEngine(): GlassEngine | null {
     attributes: true,
     attributeFilter: ['class', 'data-theme', 'style'],
   })
-  new MutationObserver(invalidateAll).observe(document.body, { attributes: true, attributeFilter: ['data-theme'], subtree: true })
+  if (document.body) {
+    new MutationObserver(invalidateAll).observe(document.body, { attributes: true, attributeFilter: ['data-theme'], subtree: true })
+  }
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', invalidateAll)
   // A radial bend scales with the viewport.
   window.addEventListener('resize', invalidateAll, { passive: true })
-  glCanvas.addEventListener('webglcontextlost', () => {
+  glCanvas.addEventListener('webglcontextlost', (event) => {
+    event.preventDefault()
     dead = true
     for (const v of views) {
       v.lost()
@@ -3127,7 +3133,11 @@ function createEngine(): GlassEngine | null {
     }
     pulls.clear()
     startCoast()
-    engine = undefined
+  })
+  glCanvas.addEventListener('webglcontextrestored', () => {
+    dead = false
+    invalidateAll()
+    wake()
   })
 
   return {

@@ -8,9 +8,11 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { RESOURCE_MIME_TYPE, registerAppResource, registerAppTool } from '@modelcontextprotocol/ext-apps/server'
 import { createDeliverablesService } from '../../../packages/core/src/service.js'
-import { basenameOf, isPathInside } from '../../../packages/core/src/logic.js'
+import { resolveDefaultDataDir } from '../../../packages/core/src/activity-store.js'
+import { basenameOf, expandHome, isPathInside } from '../../../packages/core/src/logic.js'
 
 const APP_URI = 'ui://recent-deliverables/app.html'
+const APP_VERSION = '1.10.0'
 const HERE = dirname(fileURLToPath(import.meta.url))
 
 function parseArgs(argv) {
@@ -32,13 +34,13 @@ function parseArgs(argv) {
     else if (arg === '--no-auto-roots') result.autoRoots = false
   }
   if (explicitDataDir) {
-    result.dataDir = explicitDataDir
+    result.dataDir = resolveDefaultDataDir(result.host, explicitDataDir)
   } else if (result.host === 'qoder') {
     result.dataDir = join(homedir(), '.qoder', 'plugins', 'data', 'recent-deliverables-local')
   } else if (result.host === 'claude') {
-    result.dataDir = join(homedir(), '.recent-deliverables', 'claude')
+    result.dataDir = resolveDefaultDataDir('claude')
   } else {
-    result.dataDir = join(homedir(), '.recent-deliverables')
+    result.dataDir = resolveDefaultDataDir('')
   }
   if (process.env.RECENT_DELIVERABLES_DIRS) {
     result.watchDirs.push(process.env.RECENT_DELIVERABLES_DIRS)
@@ -53,7 +55,7 @@ function splitDirList(values) {
     // Ignore unresolved template variables such as ${user_config.watch_dirs}.
     if (/^\$\{.+\}$/.test(raw.trim())) continue
     for (const part of raw.split(/[,;\n]+/)) {
-      const trimmed = part.trim()
+      const trimmed = expandHome(part.trim())
       if (!trimmed || !isAbsolute(trimmed)) continue
       dirs.push(resolve(trimmed))
     }
@@ -95,11 +97,15 @@ function discoverDefaultRoots(host, cliDirs, autoRoots = true) {
     add(join(home, '.gemini', 'antigravity', 'scratch'), 'Antigravity Scratch')
   }
   if (host === 'claude') {
-    const downloads = join(home, 'Downloads')
-    const documents = join(home, 'Documents')
     if (roots.length === 0) {
-      if (existsSync(documents)) add(documents, 'Documents')
-      else if (existsSync(downloads)) add(downloads, 'Downloads')
+      for (const [dir, label] of [
+        [join(home, 'Claude'), 'Claude'],
+        [join(home, 'Documents'), 'Documents'],
+        [join(home, 'Downloads'), 'Downloads'],
+        [join(home, 'Desktop'), 'Desktop'],
+      ]) {
+        if (existsSync(dir)) add(dir, label)
+      }
     }
   }
   return roots
@@ -179,7 +185,7 @@ const service = createDeliverablesService({
 
 const server = new McpServer({
   name: 'recent-deliverables',
-  version: '1.9.1',
+  version: APP_VERSION,
 })
 
 registerAppResource(
@@ -356,8 +362,80 @@ registerAppOnlyTool('rd_list', 'Fetch full deliverables list for the UI.', { for
   service.list({ force }),
 )
 
-registerAppOnlyTool('rd_read_file', 'Read preview content for a listed file.', { path: z.string() }, ({ path }) =>
-  service.readFile(path),
+registerAppOnlyTool(
+  'rd_read_file',
+  'Read preview content for a listed file.',
+  { path: z.string(), compact: z.boolean().optional() },
+  ({ path, compact }) => service.readFile(path, { includeDataUrl: !compact }),
+)
+
+registerAppOnlyTool('rd_get_diagnostics', 'Inspect service health, stores, trash backend, and roots.', {}, () =>
+  service.getDiagnostics(),
+)
+
+registerAppOnlyTool('rd_find_duplicates', 'Find exact duplicate deliverables by SHA-256.', {}, () =>
+  service.findDuplicates(),
+)
+
+registerAppOnlyTool('rd_get_history', 'Load recent rename and trash history.', {}, () =>
+  service.getHistory(),
+)
+
+registerAppOnlyTool(
+  'rd_undo_rename',
+  'Undo a recorded rename operation safely.',
+  { id: z.string() },
+  ({ id }) => service.undoRename(id),
+)
+
+registerAppOnlyTool(
+  'rd_set_meta',
+  'Update tags and notes for a deliverable.',
+  { path: z.string(), tags: z.array(z.string()).optional(), note: z.string().optional() },
+  ({ path, tags, note }) => service.setItemMeta(path, { tags, note }),
+)
+
+server.registerTool(
+  'find_duplicate_deliverables',
+  {
+    title: 'Find Duplicate Deliverables',
+    description: 'Detect exact-content duplicate files across tracked deliverables using SHA-256 and report wasted space.',
+    inputSchema: {},
+  },
+  async () => {
+    try {
+      const res = await service.findDuplicates()
+      const mb = (res.wastedBytes / (1024 * 1024)).toFixed(2)
+      const text = res.groups.length === 0
+        ? 'No exact duplicate deliverables found.'
+        : `Found **${res.groups.length}** duplicate groups (~${mb} MB reclaimable):\n\n` +
+          res.groups.slice(0, 10).map((g, i) => `${i + 1}. ${g.files.length} copies (${Math.max(1, Math.round(g.bytes / 1024))} KB each): ${g.files.map((f) => `\`${f.name}\``).join(', ')}`).join('\n')
+      return okResult(res, text)
+    } catch (err) {
+      return errResult(err)
+    }
+  },
+)
+
+server.registerTool(
+  'get_deliverable_diagnostics',
+  {
+    title: 'Recent Deliverables Diagnostics',
+    description: 'Check plugin health, store integrity, trash backend availability, scan stats, and tracked roots.',
+    inputSchema: {},
+  },
+  async () => {
+    try {
+      const res = await service.getDiagnostics()
+      const okRoots = res.roots.filter((r) => r.available).length
+      return okResult(
+        res,
+        `Node ${res.nodeVersion} · trash backend: \`${res.trashBackend}\` · roots available: ${okRoots}/${res.roots.length} · cached items: ${res.scan.cachedItems}.`,
+      )
+    } catch (err) {
+      return errResult(err)
+    }
+  },
 )
 
 registerAppOnlyTool(

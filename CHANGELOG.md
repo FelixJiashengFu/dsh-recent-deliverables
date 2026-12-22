@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.10.0 — 2026-12-21
+
+Major workbench, rich-preview, performance, security, and cross-platform parity upgrade:
+
+- **Rich zero-dependency inline previews (unified across `getFileUrl` and `readFile`)**:
+  - **Markdown** safe React renderer (headings, bold/italic/strikethrough/inline code, fenced code blocks with copy button, blockquotes, task/ordered/bullet lists, GFM tables, safe links) with `Rendered / Source` pill toggle.
+  - **CSV / TSV** quote-aware sortable table (`Table / Source` toggle, right-aligned numeric columns with `tabular-nums`, row/column counts, 500-row safety cap).
+  - **JSON** collapsible syntax-colored tree viewer (`Tree / Source` toggle).
+  - **Audio & Video** inline playback (`mp3`, `wav`, `m4a`, `aac`, `mp4`, `mov`, `webm`, `m4v`) backed by HTTP `Range` (`206 Partial Content`), `HEAD`, and `ETag` (`304 Not Modified`) streaming.
+  - **Image zoom** (`−`, `Fit`, `+`) with checkerboard transparency backdrop for SVG/PNG/WebP.
+  - **Prev / Next file navigation**, specific `CSV` / `TSV` / `JSON` / `MD` file-type badges, JS `middleEllipsis` path truncation (fixing the `direction: rtl` bidi bug), and lazy `fetchText` support for HTTP hosts.
+- **Pinning, Tags/Notes, Sorting, Grouping, Density Views & Split Resizer**:
+  - **Pin / Unpin** deliverables (`pinnedPaths` persisted in `ui-prefs.json`, survives renames, pruned on delete, floats pinned items to top, shows a dynamic `Pinned` chip).
+  - **Per-file Tags & Notes** persisted atomically in `meta.json` with a unified tag composer inside the preview inspector.
+  - **Sorting** (`Newest`, `Oldest`, `Name A–Z`, `Largest`, `Type`, `Delivered first`), **Grouping** (`Day`, `Type`, `Folder`, `None`), and **List / Compact / Grid** density views (Grid renders lazy image thumbnails and amber pushpin icons with aligned baselines).
+  - **Draggable Split Workbench divider** (`splitRatio` persisted, double-click resets, arrow-key adjustable).
+- **Command Palette (`⌘K` / `Ctrl+K`), Tokenized Search, Keyboard Nav & Context Menu**:
+  - Spotlight-style Command Palette jumping to files or running actions (refresh, cycle theme, toggle glass material, switch language, organizer, settings, tools, sort/view presets) with keyboard hint footer.
+  - Tokenized search (`ext:pdf`, `is:present`, `is:pinned`, `in:folder`, `tag:foo`, `>1mb` / `<100kb`) with `<mark>` match highlighting, match counts, and one-click filter reset.
+  - Full `.rd-list` keyboard navigation (`↑`/`↓`, `Enter`, `Space`, `F2`, `P`, `⌘/Ctrl+C`, `⌘/Ctrl+A`), HTML5 drag-out (`text/plain` + `text/uri-list`), and `⋯` / right-click context menu (`Copy filename`, `Copy Markdown link`, `Pin`, `Rename`, `Forward`, `Ask Agent`, `Trash`).
+  - **Single-click filename opens preview**; double-click / `F2` / menu triggers rename. Safe selection automatically prunes off-filter items and confirms multi-file trash.
+- **Workspace Tools Modal (`Duplicates` / `History` / `Diagnostics`) & New MCP/HTTP APIs**:
+  - Two-phase SHA-256 **Duplicate Finder** (`find_duplicate_deliverables`, `GET /api/recent-deliverables.duplicates`) prioritizing pinned, delivered, and non-`-copy` originals for keep recommendations.
+  - Bounded rename/trash **History** with one-click **Undo Rename** (`POST /api/recent-deliverables.undo-rename`).
+  - **Health Diagnostics** (`get_deliverable_diagnostics`, `GET /api/recent-deliverables.diagnostics`) reporting Node/platform, trash backend probe, store integrity, scan stats, and root availability.
+- **Liquid Glass 60fps Performance & Lifecycle Fixes**:
+  - Fixed `useGlassCanvas` dependency-free `useEffect` that previously invalidated and re-uploaded 100+ WebGL2 textures on every React render.
+  - Replaced bulk-row WebGL checkboxes with lightweight CSS checkboxes, removed `resolvedTheme` from React `key`s, rAF-coalesced `measureGlass()` during drag/resize, fixed `engine.ts` `webglcontextlost`/`webglcontextrestored` recovery + `document.body` guard + oversized buffer shrink, switched `dom-snapshot.ts` caches to bounded LRU, fixed `glass-lens.tsx` unmount timer cleanup, and deduplicated `GlassStyles` across React 18 & 19.
+- **Core, Security & Multi-Platform Parity Hardening**:
+  - Shared `packages/core/src/http-media.js` (`Range`/`HEAD`/`ETag`, hardened `PREVIEW_SANDBOX_CSP`, `FileHandle`-buffered reads `<= 1 MiB` + native stream for large files — zero GC fd leaks on Node 24/26).
+  - Shared `resolveDefaultDataDir(host)` fixing the Claude Code plugin `activity.json` path mismatch; serialized `activity-store.js` writes with corrupt-file backup and rename/delete migration; case-only rename support; DEL/bidi filename validation; Windows drive-root `isPathInside` and case-insensitive `isSkippedDirName` fixes; `~` expansion in config/`--watch-dirs`; subprocess timeouts + Linux freedesktop trash fallback; `presentDeliverable` junk/temp/blocked guards; `force: true` & rename/delete serialization fixes; scan overhead cap so dotfiles never starve BFS.
+  - Hardened VS Code `openInHost` with `service.resolveFile()` validation, single-panel reuse, i18n status bar, `presentActiveFile` command, `view/title` toolbar menus, RPC timeouts, delete/rename/folder listeners, and junk filtering in `trackUri`.
+  - Fixed Desktop Companion URL token stripping (`history.replaceState`), `APP_CSP`, `POST`-only `.open`, `x-rd-prefs-initialized` header, `204` `/favicon.ico`, `server.closeAllConnections?.()`, non-`.dsh` default roots, and Linux Chromium discovery in `launch.mjs`.
+  - Fixed MCP App `toFileUrl` encoding (`#`/`?`/`%`), connection error UI, `compact: true` `readFile` avoiding duplicate `base64`+`dataUrl` IPC payloads, and `hook-tracker.js` avoiding raw `lastUserInput` prompt leakage.
+  - Fixed DSH `index.js` `POST`-only `.open`, session `cwd` readability in `isKnownPath`, UTF-8 byte body limits, `originalPath` cleanup on delete, and hardened preview CSP.
+  - Complete a11y polish (`useFocusTrap`, missing `aria-label`s, linked `tablist`/`tabpanel` IDs, `role="presentation"` group headers, `vscode-high-contrast` coverage, CSS `--rd-spring` fallback, and Organizer `extensionsText` dirty-diff + unsaved-changes confirmation).
+
 ## 1.9.1 — 2026-12-19
 
 - **DSH window drag fix** (`8ce5400`, now shipped in a Release): declare `data-window-drag-exclude="true"` on `.rd-root` and `-webkit-app-region:no-drag` on `.rd-root, .rd-root *` so DSH 0.2.2-rc.1 no longer lets the macOS window drag band swallow pointer clicks on the floating pill or panel.

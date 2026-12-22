@@ -92,6 +92,7 @@ test('isPathInside does not confuse a prefix with a sibling', () => {
   assert.equal(isPathInside('/a/b', '/a/bc/c.pdf'), false)
   assert.equal(isPathInside('/a/b/', '/a/b/c.pdf'), true)
   assert.equal(isPathInside('/a/b', '/a'), false)
+  assert.equal(isPathInside('/', '/a/b.pdf'), true)
 })
 
 test('mediaOfPath inline previews only for browser-renderable kinds', () => {

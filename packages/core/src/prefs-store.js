@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
@@ -13,16 +13,44 @@ const DEFAULT_PREFS = Object.freeze({
   size: null,
   language: 'auto',
   showTime: true,
-  showClock: true,
-  showWeather: true,
+  showClock: false,
+  showWeather: false,
   themeMode: 'auto',
   glassStyle: 'liquid',
+  sortBy: 'newest',
+  groupBy: 'day',
+  viewMode: 'list',
+  splitRatio: 0.38,
+  pinnedPaths: [],
+  recentPaths: [],
   avatar: { kind: 'default', value: '' },
 })
 
 const VALID_LANGUAGES = new Set(['auto', 'zh', 'en'])
 const VALID_THEME_MODES = new Set(['auto', 'light', 'dark'])
 const VALID_GLASS_STYLES = new Set(['liquid', 'frosted'])
+const VALID_SORT_BY = new Set(['newest', 'oldest', 'name', 'size', 'kind', 'presented'])
+const VALID_GROUP_BY = new Set(['day', 'none', 'kind', 'directory'])
+const VALID_VIEW_MODE = new Set(['list', 'compact', 'grid'])
+const BUILTIN_FILTERS = new Set(['all', 'present', 'pinned', 'pdf', 'web', 'doc', 'sheet', 'slide', 'image', 'text', 'media', 'archive', 'other'])
+const MAX_PINNED = 200
+const MAX_RECENT = 10
+const MAX_AVATAR_DATA_URL_LENGTH = 2_800_000
+
+function normalizePathList(raw, cap) {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set()
+  const out = []
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const trimmed = item.trim().slice(0, 4096)
+    if (!trimmed || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    out.push(trimmed)
+    if (out.length >= cap) break
+  }
+  return out
+}
 
 /**
  * Normalize UI preferences before persisting or returning them.
@@ -33,7 +61,11 @@ export function normalizeUiPrefs(raw, defaults = {}) {
   const base = { ...DEFAULT_PREFS, ...(defaults && typeof defaults === 'object' ? defaults : {}) }
   const src = raw && typeof raw === 'object' ? raw : {}
   const collapsed = typeof src.collapsed === 'boolean' ? src.collapsed : base.collapsed === true
-  const filter = typeof src.filter === 'string' && src.filter.length <= 96 ? src.filter : base.filter
+  const filter =
+    typeof src.filter === 'string' &&
+    (BUILTIN_FILTERS.has(src.filter) || /^custom-[a-z0-9-]{1,80}$/.test(src.filter))
+      ? src.filter
+      : base.filter
   const filterMode =
     src.filterMode === 'directories'
       ? 'directories'
@@ -65,6 +97,15 @@ export function normalizeUiPrefs(raw, defaults = {}) {
   const showWeather = typeof src.showWeather === 'boolean' ? src.showWeather : base.showWeather
   const themeMode = VALID_THEME_MODES.has(src.themeMode) ? src.themeMode : base.themeMode
   const glassStyle = VALID_GLASS_STYLES.has(src.glassStyle) ? src.glassStyle : base.glassStyle
+  const sortBy = VALID_SORT_BY.has(src.sortBy) ? src.sortBy : base.sortBy
+  const groupBy = VALID_GROUP_BY.has(src.groupBy) ? src.groupBy : base.groupBy
+  const viewMode = VALID_VIEW_MODE.has(src.viewMode) ? src.viewMode : base.viewMode
+  const splitRatio =
+    Number.isFinite(src.splitRatio) && src.splitRatio >= 0.24 && src.splitRatio <= 0.68
+      ? Math.round(src.splitRatio * 1000) / 1000
+      : base.splitRatio
+  const pinnedPaths = Array.isArray(src.pinnedPaths) ? normalizePathList(src.pinnedPaths, MAX_PINNED) : normalizePathList(base.pinnedPaths, MAX_PINNED)
+  const recentPaths = Array.isArray(src.recentPaths) ? normalizePathList(src.recentPaths, MAX_RECENT) : normalizePathList(base.recentPaths, MAX_RECENT)
 
   let avatar = base.avatar
   if (src.avatar && typeof src.avatar === 'object') {
@@ -78,7 +119,7 @@ export function normalizeUiPrefs(raw, defaults = {}) {
       src.avatar.kind === 'image' &&
       typeof src.avatar.value === 'string' &&
       /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(src.avatar.value) &&
-      src.avatar.value.length <= 3 * 1024 * 1024
+      src.avatar.value.length <= MAX_AVATAR_DATA_URL_LENGTH
     ) {
       avatar = { kind: 'image', value: src.avatar.value }
     } else if (src.avatar.kind === 'default') {
@@ -101,6 +142,12 @@ export function normalizeUiPrefs(raw, defaults = {}) {
     showWeather,
     themeMode,
     glassStyle,
+    sortBy,
+    groupBy,
+    viewMode,
+    splitRatio,
+    pinnedPaths,
+    recentPaths,
     avatar,
   }
 }
@@ -115,6 +162,7 @@ export function createPrefsStore(file, options = {}) {
   const baseDefaults = options?.defaults && typeof options.defaults === 'object' ? options.defaults : {}
   let prefs = normalizeUiPrefs(undefined, baseDefaults)
   let storedFileExists = false
+  let loadError = null
   let queue = Promise.resolve()
 
   const ready = (async () => {
@@ -125,14 +173,18 @@ export function createPrefsStore(file, options = {}) {
         prefs = normalizeUiPrefs(parsed.prefs, baseDefaults)
         storedFileExists = true
       }
-    } catch {
-      // Missing or invalid preference file simply falls back to defaults.
+    } catch (err) {
+      if (err?.code !== 'ENOENT') {
+        loadError = err?.message || 'corrupt-prefs'
+        await copyFile(file, `${file}.corrupt-${Date.now()}`).catch(() => {})
+      }
     }
   })()
 
   return {
     ready,
     hasFile: () => storedFileExists,
+    getLoadError: () => loadError,
     async get() {
       await ready
       return prefs

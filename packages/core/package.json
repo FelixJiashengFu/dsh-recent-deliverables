@@ -1,7 +1,7 @@
 {
   "name": "@recent-deliverables/core",
-  "version": "1.9.1",
-  "description": "Shared core logic, file operations, organizer store, activity tracking, and deliverables service.",
+  "version": "1.10.0",
+  "description": "Shared core logic, file operations, organizer store, metadata/history, duplicate detection, HTTP media streaming, activity tracking, and deliverables service.",
   "type": "module",
   "exports": {
     ".": "./src/service.js",
@@ -11,7 +11,10 @@
     "./weather": "./src/weather.js",
     "./desktop": "./src/desktop.js",
     "./activity-store": "./src/activity-store.js",
-    "./prefs-store": "./src/prefs-store.js"
+    "./prefs-store": "./src/prefs-store.js",
+    "./meta-store": "./src/meta-store.js",
+    "./duplicates": "./src/duplicates.js",
+    "./http-media": "./src/http-media.js"
   },
   "dependencies": {
     "trash": "^9.0.0"

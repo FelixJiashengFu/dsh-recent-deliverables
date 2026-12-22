@@ -124,14 +124,21 @@ const copies = new Map<string, HTMLImageElement>()
 /** Our own copy of an image by URL: a CSS background, or an <img> the page loaded without CORS. */
 function imageCopy(src: string) {
   let image = copies.get(src)
-  if (!image) {
-    if (copies.size > 200) copies.clear()
-    image = new Image()
-    if (!isSameOrigin(src)) image.crossOrigin = 'anonymous'
-    image.decoding = 'async'
-    image.src = src
+  if (image) {
+    // Refresh LRU order.
+    copies.delete(src)
     copies.set(src, image)
+    return image
   }
+  if (copies.size >= 200) {
+    const oldest = copies.keys().next().value
+    if (oldest !== undefined) copies.delete(oldest)
+  }
+  image = new Image()
+  if (!isSameOrigin(src)) image.crossOrigin = 'anonymous'
+  image.decoding = 'async'
+  image.src = src
+  copies.set(src, image)
   return image
 }
 
@@ -273,11 +280,17 @@ function imagesOf(style: CSSStyleDeclaration) {
   const value = style.backgroundImage
   const key = /currentcolor/i.test(value) ? `${value}|${style.color}` : value
   let images = parsed.get(key)
-  if (!images) {
-    if (parsed.size > 300) parsed.clear()
-    images = splitTop(value, ',').map((image) => parseImage(image, style.color))
+  if (images) {
+    parsed.delete(key)
     parsed.set(key, images)
+    return images
   }
+  if (parsed.size >= 300) {
+    const oldest = parsed.keys().next().value
+    if (oldest !== undefined) parsed.delete(oldest)
+  }
+  images = splitTop(value, ',').map((image) => parseImage(image, style.color))
+  parsed.set(key, images)
   return images
 }
 

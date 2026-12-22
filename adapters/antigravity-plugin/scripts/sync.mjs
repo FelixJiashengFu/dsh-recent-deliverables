@@ -8,6 +8,7 @@ const PLUGIN_DIR = resolve(HERE, '..')
 const MCP_DIST = resolve(PLUGIN_DIR, '..', 'mcp-app', 'dist')
 const ROOT_ICON = resolve(PLUGIN_DIR, '..', '..', 'icon.svg')
 const TARGET_LIVE = join(homedir(), '.gemini', 'config', 'plugins', 'recent-deliverables')
+const NO_INSTALL = process.argv.includes('--no-install')
 
 await mkdir(join(PLUGIN_DIR, 'dist'), { recursive: true })
 await mkdir(join(PLUGIN_DIR, 'assets'), { recursive: true })
@@ -16,6 +17,11 @@ for (const file of ['server.mjs', 'app.html', 'hook-tracker.mjs']) {
   await cp(join(MCP_DIST, file), join(PLUGIN_DIR, 'dist', file), { force: true })
 }
 await cp(ROOT_ICON, join(PLUGIN_DIR, 'assets', 'logo.svg'), { force: true })
+
+if (NO_INSTALL) {
+  console.log(`Synced Antigravity plugin dist to ${PLUGIN_DIR} (--no-install)`)
+  process.exit(0)
+}
 
 // Sync live plugin into ~/.gemini/config/plugins/recent-deliverables in place
 // (Antigravity may hold an active handle on the directory or running server.mjs).

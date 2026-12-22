@@ -7,6 +7,8 @@
  * @module dsh-recent-deliverables/logic
  */
 
+import { homedir } from 'node:os'
+
 /** Directories that never contain a user-facing deliverable we want to list. */
 export const SKIP_DIR_NAMES = new Set([
   'node_modules',
@@ -38,6 +40,8 @@ export const SKIP_DIR_NAMES = new Set([
   '.hg',
   '.svn',
 ])
+
+const SKIP_DIR_NAMES_LOWER = new Set([...SKIP_DIR_NAMES].map((name) => name.toLowerCase()))
 
 /** Subdirectories inside an Antigravity brain directory that hold scratch/transient files rather than deliverables. */
 export const ANTIGRAVITY_BRAIN_SKIP_DIRS = new Set(['scratch', 'tempmediaStorage', 'browser_sandbox'])
@@ -103,7 +107,7 @@ export const KIND_BY_EXT = Object.freeze({
 })
 
 /** Kinds the panel can render inline in its own preview modal. */
-export const PREVIEWABLE_KINDS = new Set(['pdf', 'web', 'image', 'text'])
+export const PREVIEWABLE_KINDS = new Set(['pdf', 'web', 'image', 'text', 'media'])
 
 /** MIME type served for the inline preview / new-tab open route. */
 const MIME_BY_EXT = Object.freeze({
@@ -207,7 +211,16 @@ export function isSkippedDirName(name) {
   if (typeof name !== 'string' || name.length === 0) return true
   if (name === '.' || name === '..') return true
   if (name.startsWith('.')) return true
-  return SKIP_DIR_NAMES.has(name)
+  return process.platform === 'win32' ? SKIP_DIR_NAMES_LOWER.has(name.toLowerCase()) : SKIP_DIR_NAMES.has(name)
+}
+
+/** Expand a leading `~` or `~/` to the current user's home directory. */
+export function expandHome(value) {
+  if (typeof value !== 'string') return ''
+  const trimmed = value.trim()
+  if (trimmed === '~') return homedir()
+  if (/^~[/\\]/.test(trimmed)) return `${homedir()}${trimmed.slice(1)}`
+  return trimmed
 }
 
 /** Whether a path is absolute in either spelling the Host accepts. */
@@ -244,9 +257,11 @@ export function isPathInside(parent, candidate) {
   if (process.platform === 'win32') {
     const lowerRoot = root.toLowerCase()
     const lowerFull = full.toLowerCase()
-    return lowerFull === lowerRoot || lowerFull.startsWith(`${lowerRoot}/`)
+    const prefix = lowerRoot.endsWith('/') ? lowerRoot : `${lowerRoot}/`
+    return lowerFull === lowerRoot || lowerFull.startsWith(prefix)
   }
-  return full === root || full.startsWith(`${root}/`)
+  const prefix = root.endsWith('/') ? root : `${root}/`
+  return full === root || full.startsWith(prefix)
 }
 
 const ANTIGRAVITY_BRAIN_RE = /^(.*[/\\]\.gemini[/\\]antigravity(?:-(?:cli|ide))?[/\\]brain)(?:[/\\][^/\\]+)?$/i
@@ -358,6 +373,21 @@ export function mergeDeliverables(present, files, maxItems, declaredSlots) {
   }
 }
 
+/** Rich preview mode classification used by the unified UI viewer. */
+export function previewModeOfPath(path) {
+  const ext = extnameOf(path)
+  const kind = KIND_BY_EXT[ext] ?? 'other'
+  if (kind === 'image') return 'image'
+  if (kind === 'web') return 'web'
+  if (kind === 'pdf') return 'pdf'
+  if (kind === 'media') return 'media'
+  if (ext === 'md' || ext === 'markdown') return 'markdown'
+  if (ext === 'csv' || ext === 'tsv') return 'csv'
+  if (ext === 'json') return 'json'
+  if (kind === 'text') return 'text'
+  return 'none'
+}
+
 /** MIME type + whether the browser can reasonably display this path inline. */
 export function mediaOfPath(path) {
   const ext = extnameOf(path)
@@ -387,10 +417,10 @@ export function normalizeConfig(config) {
     }
   }
   const declaredRoots = Array.isArray(source.extraRoots)
-    ? source.extraRoots.filter((value) => typeof value === 'string' && value.trim().length > 0)
+    ? source.extraRoots.filter((value) => typeof value === 'string' && value.trim().length > 0).map(expandHome)
     : []
   const ignoredRoots = Array.isArray(source.ignoreRoots)
-    ? source.ignoreRoots.filter((value) => typeof value === 'string' && value.trim().length > 0)
+    ? source.ignoreRoots.filter((value) => typeof value === 'string' && value.trim().length > 0).map(expandHome)
     : []
   return {
     maxItems: integer(source.maxItems, 0, 0, Number.MAX_SAFE_INTEGER),

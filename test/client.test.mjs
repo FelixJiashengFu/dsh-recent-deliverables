@@ -478,3 +478,51 @@ test('the registered panel server-renders as a floating liquid-glass surface', a
   assert.ok(html.includes('rd-gsearch'), 'liquid-glass search field renders')
   assert.ok(!html.includes('html,body{'))
 })
+
+test('v1.10.0: tokenized search, sorting, grouping, CSV parser, middleEllipsis, and i18n parity', async () => {
+  const { parseSearchQuery, matchesSearchQuery, sortDeliverables, groupDeliverables } = await import('../packages/ui/src/search.js')
+  const { parseDelimitedRows, middleEllipsis } = await import('../packages/ui/src/rich-preview.js')
+  const { DICTIONARY } = await import('../packages/ui/src/i18n.js')
+
+  const parsed = parseSearchQuery('ext:pdf is:pinned tag:paper >1kb report')
+  const items = [
+    { path: '/ws/a/report.pdf', name: 'Final report.pdf', ext: 'pdf', kind: 'pdf', bytes: 4096, mtime: 200, origin: 'present', tags: ['paper'] },
+    { path: '/ws/b/small.pdf', name: 'Small report.pdf', ext: 'pdf', kind: 'pdf', bytes: 100, mtime: 300, origin: 'file', tags: ['draft'] },
+    { path: '/ws/c/note.md', name: 'note.md', ext: 'md', kind: 'text', bytes: 8192, mtime: 100, origin: 'file' },
+  ]
+  const pinnedSet = new Set(['/ws/a/report.pdf'])
+  assert.equal(items.filter((i) => matchesSearchQuery(i, parsed, pinnedSet)).length, 1)
+
+  const sortedBySize = sortDeliverables(items, 'size', pinnedSet)
+  assert.equal(sortedBySize[0].path, '/ws/a/report.pdf') // pinned always floats first
+  assert.equal(sortedBySize[1].path, '/ws/c/note.md')
+
+  const grouped = groupDeliverables(sortedBySize, 'kind', Date.now(), 'en', true, pinnedSet)
+  assert.equal(grouped[0].kind, 'header')
+  assert.equal(grouped[0].key, 'pinned')
+
+  const csv = parseDelimitedRows('name,note\n"Alice, A.","She said ""hi"""\nBob,ok', ',')
+  assert.deepEqual(csv.headers, ['name', 'note'])
+  assert.deepEqual(csv.rows[0], ['Alice, A.', 'She said "hi"'])
+  assert.equal(csv.rows[1][0], 'Bob')
+
+  const short = middleEllipsis('/Users/very/long/project/directory/structure/final-report-2026.pdf', 36)
+  assert.ok(short.includes('…'))
+  assert.ok(short.endsWith('.pdf'))
+  assert.ok(short.length <= 36)
+
+  // Every en key must have a zh counterpart.
+  for (const key of Object.keys(DICTIONARY.en)) {
+    assert.equal(typeof DICTIONARY.zh[key], 'string', `missing zh key: ${key}`)
+  }
+
+  // normalizeUiState preserves v1.10.0 fields & categoryFilters surfaces pinned only when populated.
+  const ui = normalizeUiState({ sortBy: 'size', groupBy: 'kind', viewMode: 'grid', splitRatio: 0.44, pinnedPaths: ['/a.pdf', '/a.pdf'] })
+  assert.equal(ui.sortBy, 'size')
+  assert.equal(ui.groupBy, 'kind')
+  assert.equal(ui.viewMode, 'grid')
+  assert.equal(ui.splitRatio, 0.44)
+  assert.deepEqual(ui.pinnedPaths, ['/a.pdf'])
+  assert.equal(categoryFilters(items, null, 'en', false, new Set()).some((c) => c.key === 'pinned'), false)
+  assert.equal(categoryFilters(items, null, 'en', false, pinnedSet).some((c) => c.key === 'pinned'), true)
+})

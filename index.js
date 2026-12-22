@@ -31,15 +31,19 @@
  * @module dsh-recent-deliverables
  */
 import { createReadStream } from 'node:fs'
-import { readdir, realpath, stat, lstat } from 'node:fs/promises'
+import { open as openFile, readdir, realpath, stat, lstat } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import trash from 'trash'
 import { createWeatherService } from './weather.js'
 import { createOrganizerStore, directoryPath } from './organizer.js'
 import { createPrefsStore } from './packages/core/src/prefs-store.js'
+import { createMetaStore } from './packages/core/src/meta-store.js'
+import { findDuplicateGroups } from './packages/core/src/duplicates.js'
+import { PREVIEW_SANDBOX_CSP, parseByteRange } from './packages/core/src/http-media.js'
+import { detectTrashBackend } from './packages/core/src/desktop.js'
 import { join, dirname } from 'node:path'
 import { homedir } from 'node:os'
-import { validFileName, entryKey, prepareRename, loadAliases, saveAliases, followAlias } from './file-operations.js'
+import { aliasKeyOf, validFileName, entryKey, prepareRename, loadAliases, saveAliases, followAlias } from './packages/core/src/file-operations.js'
 import { Readable } from 'node:stream'
 import {
   basenameOf,
@@ -124,7 +128,14 @@ function mount(ctx, config, trashFile, operations) {
       join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'recent-deliverables', 'renames.json'),
     renameQueue: Promise.resolve(),
     pendingNames: new Set(),
+    lastSummaries: [],
   }
+
+  const dshDataDir = join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'recent-deliverables')
+  const metaStore = createMetaStore(
+    operations.metaFile === false ? null : operations.metaFile || join(dshDataDir, 'meta.json'),
+  )
+  state.metaStore = metaStore
 
   const organizer = createOrganizerStore(operations.organizerFile === false ? null : operations.organizerFile ||
     join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'recent-deliverables', 'organizer.json'))
@@ -185,7 +196,7 @@ function mount(ctx, config, trashFile, operations) {
   })
   ctx.connection.fetch.register({
     path: OPEN_PATH,
-    methods: ['GET', 'POST'],
+    methods: ['POST'],
     requestBody: 'buffered',
     fetch: serve((request) => openResponse(ctx, state, request)),
   })
@@ -243,6 +254,87 @@ function mount(ctx, config, trashFile, operations) {
       } catch (error) {
         return json({ error: 'prefs-save-failed', message: error instanceof Error ? error.message : String(error) }, 503)
       }
+    }),
+  })
+  ctx.connection.fetch.register({
+    path: '/api/recent-deliverables.diagnostics', methods: ['GET'], requestBody: 'buffered',
+    fetch: serve(async () => {
+      await Promise.all([state.aliasesReady, state.organizerReady, state.metaStore.ready, prefs.ready])
+      const roots = configuredRoots(ctx, state.lastSummaries, state, true)
+      const rootChecks = await Promise.all(roots.map(async (r) => ({
+        path: r.path, label: r.label, source: r.source, enabled: r.enabled,
+        available: await stat(r.path).then((s) => s.isDirectory()).catch(() => false),
+      })))
+      return json({
+        nodeVersion: process.version,
+        platform: process.platform,
+        arch: process.arch,
+        dataDir: dshDataDir,
+        trashBackend: await detectTrashBackend(),
+        stores: {
+          aliases: state.aliasError ? { ok: false, error: state.aliasError } : { ok: true, count: state.aliases.size },
+          prefs: prefs.getLoadError() ? { ok: false, error: prefs.getLoadError() } : { ok: true },
+          meta: state.metaStore.getLoadError() ? { ok: false, error: state.metaStore.getLoadError() } : { ok: true },
+        },
+        scan: {
+          visited: state.files.visited,
+          truncated: state.files.truncated,
+          cachedItems: state.list.value?.items?.length ?? 0,
+          builtAt: state.list.value?.stats?.at ?? null,
+          depth: state.options.scanDepth,
+          maxScanFiles: state.options.maxScanFiles,
+        },
+        roots: rootChecks,
+      })
+    }),
+  })
+  ctx.connection.fetch.register({
+    path: '/api/recent-deliverables.duplicates', methods: ['GET'], requestBody: 'buffered',
+    fetch: serve(async () => {
+      const [cachedPrefs] = await Promise.all([prefs.get()])
+      const cached = state.list.value
+      const items = cached?.items || (await buildList(ctx, state)).value.items
+      return json(await findDuplicateGroups(items, { pinnedPaths: cachedPrefs?.pinnedPaths || [] }))
+    }),
+  })
+  ctx.connection.fetch.register({
+    path: '/api/recent-deliverables.history', methods: ['GET'], requestBody: 'buffered',
+    fetch: serve(async () => json({ entries: await state.metaStore.getHistory() })),
+  })
+  ctx.connection.fetch.register({
+    path: '/api/recent-deliverables.meta', methods: ['POST'], requestBody: 'buffered',
+    fetch: serve(async (request) => {
+      const { body, failure } = await jsonBody(request, 16384)
+      if (failure) return failure
+      const requested = typeof body?.path === 'string' ? body.path.trim() : ''
+      if (!isAbsolutePath(requested)) return json({ error: 'bad-path' }, 400)
+      let target
+      try { target = await realpath(requested) } catch { return json({ error: 'not-found' }, 404) }
+      if (!(await isKnownPath(ctx, state, target))) return json({ error: 'forbidden' }, 403)
+      const saved = await state.metaStore.setItemMeta(target, { tags: body?.tags, note: body?.note })
+      invalidateFiles(state)
+      return json({ path: target, ...saved })
+    }),
+  })
+  ctx.connection.fetch.register({
+    path: '/api/recent-deliverables.undo-rename', methods: ['POST'], requestBody: 'buffered',
+    fetch: serve(async (request) => {
+      const { body, failure } = await jsonBody(request, 4096)
+      if (failure) return failure
+      const entry = await state.metaStore.findHistory(typeof body?.id === 'string' ? body.id : '')
+      if (!entry || entry.action !== 'rename' || entry.undone || !entry.oldName) {
+        return json({ error: 'history-not-found' }, 404)
+      }
+      const ticket = state.deleteTickets.get(entry.path)
+      if (!ticket) return json({ error: 'not-found' }, 404)
+      const fakeReq = new Request(request.url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ path: entry.path, token: ticket.token, name: entry.oldName }),
+      })
+      const res = await renameResponse(state, fakeReq)
+      if (res.ok) await state.metaStore.markHistoryUndone(entry.id)
+      return res
     }),
   })
 
@@ -305,11 +397,12 @@ async function listResponse(ctx, state, request) {
  *   half is still folding must not be, so the follow-up request sees the fold).
  */
 async function buildList(ctx, state) {
-  await Promise.all([state.aliasesReady, state.organizerReady])
+  await Promise.all([state.aliasesReady, state.organizerReady, state.metaStore.ready])
   const started = Date.now()
   const revision = state.revision
   const options = state.options
   const summaries = await loadSessionSummaries(ctx, state)
+  state.lastSummaries = summaries
   const roots = configuredRoots(ctx, summaries, state)
 
   // Start (or reuse) the background declared-deliverable fold. Items folded
@@ -336,7 +429,19 @@ async function buildList(ctx, state) {
   const live = (await collectLiveFiles(candidates, canonicalRoots, state.deleteTickets)).filter((item) => !blocked.some((path) => isPathInside(path, item.path) || isPathInside(path, item.canonical)))
   const merged = mergeDeliverables(live.filter((item) => item.origin === 'present'),
     live.filter((item) => item.origin !== 'present'), options.maxItems, options.declaredSlots)
-  const items = merged.items.map(publicItem).filter(Boolean)
+  const items = merged.items
+    .map((item) => {
+      const pub = publicItem(item)
+      if (!pub) return undefined
+      const meta = state.metaStore.getSync(pub.path) || (item.canonical ? state.metaStore.getSync(item.canonical) : null)
+      if (!meta || (meta.tags.length === 0 && !meta.note)) return pub
+      return {
+        ...pub,
+        ...(meta.tags.length > 0 ? { tags: meta.tags } : {}),
+        ...(meta.note ? { note: meta.note } : {}),
+      }
+    })
+    .filter(Boolean)
   // A fold can finish while filesystem work awaits. Only mark complete when this
   // response actually includes that fold, otherwise request a follow-up list.
   const pending = fold !== undefined && (state.present.status !== 'ready' || state.present.items !== presentSnapshot)
@@ -384,6 +489,14 @@ function describeCapabilities(ctx) {
     open: available,
     reveal: available,
     trash: true,
+    delete: true,
+    rename: true,
+    organizer: true,
+    meta: true,
+    duplicates: true,
+    diagnostics: true,
+    history: true,
+    undoRename: true,
     desktop: typeof desktop?.name === 'string' ? desktop.name : null,
   }
 }
@@ -845,7 +958,7 @@ async function isKnownPath(ctx, state, path) {
   await state.organizerReady
   if ((await blockedPaths(state)).some((parent) => isPathInside(parent, path))) return false
   if (state.servable.has(path)) return true
-  const roots = configuredRoots(ctx, [], state)
+  const roots = configuredRoots(ctx, state.lastSummaries || [], state)
   for (const root of roots) {
     try {
       if (isPathInside(await realpath(root.path), path)) return true
@@ -872,25 +985,72 @@ async function fileResponse(ctx, state, request) {
     return json({ error: 'not-found' }, 404)
   }
   if (!(await isKnownPath(ctx, state, target))) return json({ error: 'forbidden' }, 403)
-  const info = await fileInfo(target)
-  if (info === null) return json({ error: 'not-found' }, 404)
-
-  const media = mediaOfPath(target)
-  const headers = {
-    'content-type': media.mime,
-    'content-length': String(info.size),
-    'content-disposition': `${media.inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeFileName(basenameOf(target))}`,
-    'cache-control': 'no-store',
-    'x-content-type-options': 'nosniff',
-    'referrer-policy': 'no-referrer',
+  let handle
+  try {
+    handle = await openFile(target, 'r')
+    const info = await handle.stat()
+    if (!info.isFile()) {
+      await handle.close().catch(() => {})
+      return json({ error: 'not-found' }, 404)
+    }
+    const size = info.size
+    const etag = `W/"${info.ino}-${size}-${Math.round(info.mtimeMs)}"`
+    const media = mediaOfPath(target)
+    const headers = {
+      'content-type': media.mime,
+      'content-disposition': `${media.inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeFileName(basenameOf(target))}`,
+      'cache-control': 'no-cache, private',
+      'accept-ranges': 'bytes',
+      'etag': etag,
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'no-referrer',
+    }
+    if (media.kind === 'web' || media.ext === 'svg' || media.ext === 'xhtml') {
+      headers['content-security-policy'] = `sandbox allow-scripts allow-popups allow-forms allow-modals; ${PREVIEW_SANDBOX_CSP}`
+    }
+    if (request.headers.get('if-none-match') === etag && !request.headers.get('range')) {
+      await handle.close().catch(() => {})
+      return new Response(null, { status: 304, headers })
+    }
+    const range = parseByteRange(request.headers.get('range') || undefined, size)
+    if (range === 'unsatisfiable') {
+      await handle.close().catch(() => {})
+      return new Response(null, { status: 416, headers: { ...headers, 'content-range': `bytes */${size}` } })
+    }
+    const status = range ? 206 : 200
+    const start = range ? range.start : 0
+    const end = range ? range.end : Math.max(0, size - 1)
+    const length = size === 0 ? 0 : end - start + 1
+    headers['content-length'] = String(length)
+    if (range) headers['content-range'] = `bytes ${start}-${end}/${size}`
+    if (request.method === 'HEAD' || length === 0) {
+      await handle.close().catch(() => {})
+      handle = null
+      return new Response(null, { status, headers })
+    }
+    if (length <= 1024 * 1024) {
+      const buf = Buffer.allocUnsafe(length)
+      let offset = 0
+      while (offset < length) {
+        const { bytesRead } = await handle.read(buf, offset, length - offset, start + offset)
+        if (bytesRead === 0) break
+        offset += bytesRead
+      }
+      await handle.close().catch(() => {})
+      handle = null
+      const body = offset === length ? buf : buf.subarray(0, offset)
+      headers['content-length'] = String(body.length)
+      return new Response(body, { status, headers })
+    }
+    await handle.close().catch(() => {})
+    handle = null
+    const stream = createReadStream(target, { start, end })
+    const webStream = Readable.toWeb(stream)
+    return new Response(webStream, { status, headers })
+  } catch {
+    if (handle) await handle.close().catch(() => {})
+    return json({ error: 'not-found' }, 404)
   }
-  if (media.kind === 'web' || media.ext === 'svg' || media.ext === 'xhtml') {
-    // A generated HTML page is opened in an opaque origin: scripts may run so
-    // charts work, but the document cannot touch the Harness page.
-    headers['content-security-policy'] =
-      "sandbox allow-scripts allow-popups allow-forms allow-modals; default-src 'none'; img-src data: blob: https: http:; style-src 'unsafe-inline'; font-src data:; media-src data: blob: https:; script-src 'unsafe-inline' https:"
-  }
-  return new Response(Readable.toWeb(createReadStream(target)), { status: 200, headers })
 }
 
 /** RFC 5987 filename encoding for `content-disposition`. */
@@ -978,7 +1138,7 @@ async function deleteResponse(state, request, trashFile) {
   let body
   try {
     const text = await request.text()
-    if (text.length > 16384) return json({ error: 'body-too-large' }, 413)
+    if (Buffer.byteLength(text, 'utf8') > 16384) return json({ error: 'body-too-large' }, 413)
     body = JSON.parse(text)
   } catch { return json({ error: 'bad-json' }, 400) }
   const path = typeof body?.path === 'string' ? body.path : ''
@@ -998,6 +1158,14 @@ async function deleteResponse(state, request, trashFile) {
     // Do not expand glob characters, follow the link, or fall back to hard deletion.
     await trashFile(path, { glob: false })
     forgetRemoved(state, path, ticket.canonical)
+    await state.metaStore.prunePath(path).catch(() => {})
+    await state.metaStore.recordHistory({
+      action: 'trash',
+      path,
+      name: ticket.item?.name || basenameOf(path),
+      bytes: current.bytes,
+      at: Date.now(),
+    }).catch(() => {})
     invalidateFiles(state)
     return json({ deleted: true, path, recoverable: true })
   } catch (error) {
@@ -1020,7 +1188,7 @@ function invalidateFiles(state) {
 function forgetRemoved(state, path, canonical) {
   state.deleteTickets.delete(path)
   state.servable.delete(canonical)
-  state.present.items = state.present.items.filter((item) => item.path !== path)
+  state.present.items = state.present.items.filter((item) => item.path !== path && item.originalPath !== path)
 }
 
 async function jsonBody(request, maxLength = 262144) {
@@ -1030,7 +1198,7 @@ async function jsonBody(request, maxLength = 262144) {
   }
   try {
     const text = await request.text()
-    if (text.length > maxLength) return { failure: json({ error: 'body-too-large' }, 413) }
+    if (Buffer.byteLength(text, 'utf8') > maxLength) return { failure: json({ error: 'body-too-large' }, 413) }
     return { body: JSON.parse(text) }
   } catch { return { failure: json({ error: 'bad-json' }, 400) } }
 }
@@ -1096,8 +1264,9 @@ async function renameResponse(state, request) {
   if (!validFileName(body.name)) return json({ error: 'bad-name' }, 400)
   const target = join(dirname(path), body.name)
   if (target === path) return json({ renamed: true, path, item: ticket.item })
-  if (state.deleting.has(path)) return json({ error: 'file-busy' }, 409)
+  if (state.deleting.has(path) || state.deleting.has(target)) return json({ error: 'file-busy' }, 409)
   state.deleting.add(path)
+  state.deleting.add(target)
   const previous = state.renameQueue
   let release
   state.renameQueue = new Promise((resolve) => { release = resolve })
@@ -1118,7 +1287,7 @@ async function renameResponse(state, request) {
     prepared = await prepareRename(path, target, ticket.entryIdentity)
     const nextAliases = new Map(state.aliases)
     for (const [source] of nextAliases) {
-      if (followAlias(state.aliases, source) === path) nextAliases.set(source, target)
+      if (aliasKeyOf(followAlias(state.aliases, source)) === aliasKeyOf(path)) nextAliases.set(source, target)
     }
     nextAliases.delete(target)
     nextAliases.set(path, target)
@@ -1130,6 +1299,16 @@ async function renameResponse(state, request) {
     forgetRemoved(state, path, ticket.canonical)
     const record = await fileRecord(target)
     const token = randomUUID()
+    await state.metaStore.migratePath(path, target).catch(() => {})
+    await state.metaStore.recordHistory({
+      action: 'rename',
+      path: target,
+      name: body.name,
+      oldPath: path,
+      oldName: ticket.item?.name || basenameOf(path),
+      bytes: record.bytes,
+      at: Date.now(),
+    }).catch(() => {})
     const item = publicItem({ ...ticket.item, ...record, path: target, name: body.name,
       kind: kindOfPath(target, state.options.extensions) ?? 'other', deleteToken: token })
     state.deleteTickets.set(target, { ...record, token, item })
@@ -1146,6 +1325,7 @@ async function renameResponse(state, request) {
   } finally {
     state.pendingNames.delete(target)
     state.deleting.delete(path)
+    state.deleting.delete(target)
     release()
   }
 }

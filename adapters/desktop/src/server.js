@@ -1,4 +1,4 @@
-import { createReadStream, existsSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
@@ -7,9 +7,12 @@ import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { createDeliverablesService } from '../../../packages/core/src/service.js'
 import { basenameOf } from '../../../packages/core/src/logic.js'
+import { streamFileResponse } from '../../../packages/core/src/http-media.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const COOKIE_NAME = 'rd_session'
+const APP_CSP =
+  "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; frame-src 'self' blob:; connect-src 'self'; object-src 'self' blob:; base-uri 'self'"
 
 function sendJson(res, status, body, extraHeaders = {}) {
   const payload = JSON.stringify(body)
@@ -81,8 +84,9 @@ function defaultDesktopRoots(watchDirs = [], autoRoots = true) {
   }
   for (const d of watchDirs) add(d, '')
   if (!autoRoots) return roots
-  add(join(home, '.gemini', 'antigravity', 'scratch'), 'Antigravity Scratch')
-  add(join(home, '.dsh'), 'DSH')
+  add(join(home, 'Documents'), 'Documents')
+  add(join(home, 'Downloads'), 'Downloads')
+  add(join(home, 'Desktop'), 'Desktop')
   return roots
 }
 
@@ -118,6 +122,11 @@ export async function startDesktopServer({
     try {
       const reqUrl = new URL(req.url || '/', `http://${host}`)
       const pathname = reqUrl.pathname
+      if (pathname === '/favicon.ico' && req.method === 'GET') {
+        res.writeHead(204, { 'cache-control': 'public, max-age=86400' })
+        res.end()
+        return
+      }
       const queryToken = reqUrl.searchParams.get('token') || ''
       const headerToken = req.headers['x-rd-token'] || ''
       const cookieToken = parseCookies(req.headers.cookie)[COOKIE_NAME] || ''
@@ -142,6 +151,9 @@ export async function startDesktopServer({
         const headers = {
           'content-type': 'text/html; charset=utf-8',
           'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+          'referrer-policy': 'no-referrer',
+          'content-security-policy': APP_CSP,
         }
         if (tokensMatch(queryToken, token)) {
           headers['set-cookie'] = `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/`
@@ -157,41 +169,18 @@ export async function startDesktopServer({
         return
       }
 
-      if (pathname === '/api/recent-deliverables.file' && req.method === 'GET') {
+      if (pathname === '/api/recent-deliverables.file' && (req.method === 'GET' || req.method === 'HEAD')) {
         const filePath = (reqUrl.searchParams.get('path') ?? '').trim()
         const resolved = await service.resolveFile(filePath)
-        const headers = {
-          'content-type': resolved.mime,
-          'content-length': String(resolved.bytes),
-          'content-disposition': `${resolved.inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeFileName(resolved.name)}`,
-          'cache-control': 'no-store',
-          'x-content-type-options': 'nosniff',
-          'referrer-policy': 'no-referrer',
-        }
-        if (resolved.kind === 'web' || resolved.ext === 'svg' || resolved.ext === 'xhtml') {
-          headers['content-security-policy'] =
-            "sandbox allow-scripts allow-popups allow-forms allow-modals; default-src 'none'; img-src data: blob: https: http:; style-src 'unsafe-inline'; font-src data:; media-src data: blob: https:; script-src 'unsafe-inline' https:"
-        }
-        const stream = createReadStream(resolved.path)
-        const onClose = () => stream.destroy()
-        res.once('close', onClose)
-        stream.once('open', () => {
-          if (res.destroyed || res.writableEnded) {
-            stream.destroy()
-            return
-          }
-          res.writeHead(200, headers)
-          stream.pipe(res)
-        })
-        stream.once('error', () => {
-          res.off('close', onClose)
-          if (!res.headersSent) sendJson(res, 404, { error: 'not-found' })
-          else res.destroy()
-        })
+        await streamFileResponse(req, res, resolved.path, resolved)
         return
       }
 
-      if (pathname === '/api/recent-deliverables.open' && (req.method === 'POST' || req.method === 'GET')) {
+      if (pathname === '/api/recent-deliverables.open') {
+        if (req.method !== 'POST') {
+          sendJson(res, 405, { error: 'method-not-allowed' })
+          return
+        }
         const filePath = (reqUrl.searchParams.get('path') ?? '').trim()
         const action = reqUrl.searchParams.get('action') === 'reveal' ? 'reveal' : 'open'
         await service.open(filePath, action)
@@ -241,7 +230,9 @@ export async function startDesktopServer({
 
       if (pathname === '/api/recent-deliverables.prefs') {
         if (req.method === 'GET') {
-          sendJson(res, 200, await service.getUiPrefs())
+          const prefs = await service.getUiPrefs()
+          const initialized = await service.hasUiPrefsFile()
+          sendJson(res, 200, prefs, { 'x-rd-prefs-initialized': initialized ? '1' : '0' })
           return
         }
         if (req.method === 'POST') {
@@ -249,6 +240,39 @@ export async function startDesktopServer({
           sendJson(res, 200, await service.saveUiPrefs(body))
           return
         }
+      }
+
+      if (pathname === '/api/recent-deliverables.diagnostics' && req.method === 'GET') {
+        sendJson(res, 200, await service.getDiagnostics())
+        return
+      }
+
+      if (pathname === '/api/recent-deliverables.duplicates' && req.method === 'GET') {
+        sendJson(res, 200, await service.findDuplicates())
+        return
+      }
+
+      if (pathname === '/api/recent-deliverables.history' && req.method === 'GET') {
+        sendJson(res, 200, await service.getHistory())
+        return
+      }
+
+      if (pathname === '/api/recent-deliverables.undo-rename' && req.method === 'POST') {
+        const body = await readJsonBody(req, 4096)
+        sendJson(res, 200, await service.undoRename(body?.id))
+        return
+      }
+
+      if (pathname === '/api/recent-deliverables.meta' && req.method === 'POST') {
+        const body = await readJsonBody(req, 16384)
+        sendJson(res, 200, await service.setItemMeta(body?.path, { tags: body?.tags, note: body?.note }))
+        return
+      }
+
+      if (pathname === '/api/recent-deliverables.present' && req.method === 'POST') {
+        const body = await readJsonBody(req, 16384)
+        sendJson(res, 200, await service.presentDeliverable(body))
+        return
       }
 
       sendJson(res, 404, { error: 'not-found' })
@@ -276,6 +300,10 @@ export async function startDesktopServer({
     token,
     baseUrl,
     launchUrl: `${baseUrl}/?token=${encodeURIComponent(token)}`,
-    close: () => new Promise((res) => server.close(() => res())),
+    close: () =>
+      new Promise((res) => {
+        server.close(() => res())
+        server.closeAllConnections?.()
+      }),
   }
 }
