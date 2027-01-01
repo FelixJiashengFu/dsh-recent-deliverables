@@ -63,6 +63,7 @@ const transport = {
   },
   open: (path, action = 'open') => rpc('open', { path, action }),
   openInHost: (item) => rpc('openInHost', { path: item.path }),
+  openProjectRepository: () => rpc('openProjectRepository'),
   deleteOne: (path, token) => rpc('deleteOne', { path, token }),
   deleteBatch: (files) => rpc('deleteBatch', { files }),
   rename: (path, token, name) => rpc('rename', { path, token, name }),

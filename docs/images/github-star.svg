@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="158" height="34" viewBox="0 0 158 34" role="img" aria-label="Star on GitHub">
+  <rect x=".5" y=".5" width="157" height="33" rx="7.5" fill="#24292f" stroke="#59636e"/>
+  <path d="M19 8.2 21.7 13.8 28 14.7 23.5 19.1 24.5 25.3 19 22.4 13.5 25.3 14.5 19.1 10 14.7 16.3 13.8Z" fill="#ffcf54" stroke="#ffcf54" stroke-linejoin="round"/>
+  <text x="36" y="22" font-family="Segoe UI,Helvetica,Arial,sans-serif" font-size="13.5" font-weight="600" fill="#fff">Star on GitHub</text>
+  <path d="M137 21 145 13m-7 0h7v7" fill="none" stroke="#c9d1d9" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -1,20 +1,27 @@
 # Recent Deliverables · 最近成品
 
+<p>
+  <a href="https://github.com/FelixJiashengFu/dsh-recent-deliverables#start-of-content"><img src="https://raw.githubusercontent.com/FelixJiashengFu/dsh-recent-deliverables/main/docs/images/github-star.svg" width="158" height="34" alt="Star Recent Deliverables on GitHub"></a><br>
+  如果「最近成品」帮到了你，欢迎点亮仓库右上角的 <strong>Star</strong>。
+</p>
+
 **做出来的文件，都在手边。** 一个基于 **Apple Liquid Glass（WebGL2 + 弹簧物理）** 打造的多平台成品工作台与悬浮面板，覆盖 **Antigravity、Claude（Desktop / Cowork / Code）、Qoder、VS Code / Cursor / Trae、独立桌面伴侣窗与 DeepSeek Harness (DSH)**，集中查看 PDF、网页、Office、图片与文本，支持实时分栏预览、直接改名、分类整理、附带进对话或一键用系统应用打开。
 
 ![Recent Deliverables：Apple Liquid Glass 质感、Antigravity 深度适配与多平台分栏工作台](https://raw.githubusercontent.com/FelixJiashengFu/dsh-recent-deliverables/main/docs/images/hero.png)
 
 [下载最新版](https://github.com/FelixJiashengFu/dsh-recent-deliverables/releases/latest) · [安装说明](https://github.com/FelixJiashengFu/dsh-recent-deliverables/blob/main/INSTALL.md) · [多平台适配指南](https://github.com/FelixJiashengFu/dsh-recent-deliverables/blob/main/docs/MULTI_PLATFORM.md) · [更新记录](https://github.com/FelixJiashengFu/dsh-recent-deliverables/blob/main/CHANGELOG.md) · [English](#english)
 
-## 1.11.0 · 保存搜索，在表格里查数据
+## 1.11.1 · 安装与快速上手
 
-在 DeepSeek Harness 桌面版安装或更新 [npm 包 `dsh-recent-deliverables`](https://www.npmjs.com/package/dsh-recent-deliverables)，完成后完全退出并重新打开 DSH。
+在 DeepSeek Harness 桌面版安装或更新 [npm 包 `dsh-recent-deliverables`](https://www.npmjs.com/package/dsh-recent-deliverables)，完成后完全退出并重新打开 DSH。新版在面板顶部增加了星标入口，点击即可打开 GitHub 仓库。
 
 ```bash
 dsh plugin --profile desktop add dsh-recent-deliverables@latest --ignore-scripts
 ```
 
 旧包 `@jiashengfu/dsh-recent-deliverables` 已更名并停止更新。如果插件列表里仍有旧包，请先按[迁移步骤](https://github.com/FelixJiashengFu/dsh-recent-deliverables/blob/main/INSTALL.md)移除旧条目。
+
+### 保存搜索，在表格里查数据
 
 | 想找什么 | 在文件搜索框中输入 |
 | --- | --- |
@@ -35,7 +42,7 @@ dsh plugin --profile desktop add dsh-recent-deliverables@latest --ignore-scripts
 - **Antigravity**：`adapters/antigravity-plugin`（1.8.0 深度适配：`aux_pane` 右侧边栏 + `global` 全局分栏预览工作台、`Antigravity Artifacts` 自动归并、`present_deliverable` 显式交付、多文件附带进对话与 `hooks.json` 生命周期自动追踪）
 - **Claude Desktop / Cowork / Code**：`adapters/claude`（`.mcpb` Desktop 扩展包与 `claude-plugin` 命令行插件；桌面端交互式 UI，纯终端自动降级文本清单）
 - **Qoder**：`adapters/qoder-plugin`（原生本地插件 `recent-deliverables@local` + MCP 服务端）
-- **VS Code / Cursor / Antigravity IDE / Trae**：`adapters/vscode`（`recent-deliverables-1.11.0.vsix` 侧边栏 Webview + 状态栏计数胶囊）
+- **VS Code / Cursor / Antigravity IDE / Trae**：`adapters/vscode`（`recent-deliverables-1.11.1.vsix` 侧边栏 Webview + 状态栏计数胶囊）
 - **独立桌面悬浮窗（QoderWork / 通用）**：`adapters/desktop`（`127.0.0.1` 随机令牌鉴权服务 + Edge/Chrome `--app` 置顶独立窗口，支持平铺 / 悬浮胶囊切换）
 - **DeepSeek Harness (DSH)**：根目录 `index.js`、`client.js`、`cordis.patch.yml` 保持向后兼容；1.9.0 起浮动面板同样使用 Apple Liquid Glass
 
@@ -166,8 +173,8 @@ dsh plugin --profile desktop add dsh-recent-deliverables@latest --ignore-scripts
 
 支持 **Windows、macOS 与 Linux**（依赖 `trash` 调用系统回收站 / 废纸篓，需 Node.js **18.17.0+**）：
 
-- **Antigravity / Claude Desktop / Qoder / VS Code / 独立桌面**：从 [GitHub Releases](https://github.com/FelixJiashengFu/dsh-recent-deliverables/releases/latest) 获取 `recent-deliverables.mcpb` 或 `recent-deliverables-1.11.0.vsix`，或按 [多平台适配指南](https://github.com/FelixJiashengFu/dsh-recent-deliverables/blob/main/docs/MULTI_PLATFORM.md) 构建与本地同步。要安装 Antigravity 插件，构建后另行运行 `node adapters/antigravity-plugin/scripts/sync.mjs`。
-- **DeepSeek Harness (DSH)**：从 [GitHub Releases](https://github.com/FelixJiashengFu/dsh-recent-deliverables/releases/latest) 下载 `dsh-recent-deliverables-1.11.0.tgz`，通过 `dsh plugin add` CLI 或解压至本地目录安装，详见 [INSTALL.md](https://github.com/FelixJiashengFu/dsh-recent-deliverables/blob/main/INSTALL.md)。若 npm 注册表尚未同步最新版，请优先使用 GitHub Releases 包；升级 DSH 插件后需**完全退出并重新打开 DSH**。
+- **Antigravity / Claude Desktop / Qoder / VS Code / 独立桌面**：从 [GitHub Releases](https://github.com/FelixJiashengFu/dsh-recent-deliverables/releases/latest) 获取 `recent-deliverables.mcpb` 或 `recent-deliverables-1.11.1.vsix`，或按 [多平台适配指南](https://github.com/FelixJiashengFu/dsh-recent-deliverables/blob/main/docs/MULTI_PLATFORM.md) 构建与本地同步。要安装 Antigravity 插件，构建后另行运行 `node adapters/antigravity-plugin/scripts/sync.mjs`。
+- **DeepSeek Harness (DSH)**：从 [GitHub Releases](https://github.com/FelixJiashengFu/dsh-recent-deliverables/releases/latest) 下载 `dsh-recent-deliverables-1.11.1.tgz`，通过 `dsh plugin add` CLI 或解压至本地目录安装，详见 [INSTALL.md](https://github.com/FelixJiashengFu/dsh-recent-deliverables/blob/main/INSTALL.md)。若 npm 注册表尚未同步最新版，请优先使用 GitHub Releases 包；升级 DSH 插件后需**完全退出并重新打开 DSH**。
 
 ## 数据与计数范围
 
@@ -281,6 +288,8 @@ npm pack --dry-run
 - 部分内置终端 CLI 宿主（如纯命令行模式 Claude Code）不支持渲染交互式 HTML 视图，此时 `list_recent_deliverables` 与 `open_recent_deliverables` 会自动返回结构化文件清单，或配合 `adapters/desktop` 独立浮窗使用。
 
 ## English
+
+If Recent Deliverables helps you find your work, [open the repository](https://github.com/FelixJiashengFu/dsh-recent-deliverables#start-of-content) and click **Star** in the upper right.
 
 **Recent Deliverables** keeps files produced by AI coding agents and research workflows within reach — now refactored around a shared core (`packages/core`), shared React / Apple Liquid Glass UI (`packages/ui`), and native adapters for **Antigravity**, **Claude (Desktop / Cowork / Code)**, **Qoder**, **VS Code / Cursor / Antigravity IDE / Trae**, **Standalone Desktop Companion**, and **DeepSeek Harness (DSH)**.
 

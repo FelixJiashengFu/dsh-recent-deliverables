@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.11.1 — 2026-12-31
+
+- Open the project on GitHub from the Star link in the panel header or README. GitHub handles the final click. The panel never requests account access or fetches a star count.
+
 ## 1.11.0 — 2026-12-31
 
 - Save up to 12 queries from the bookmark menu and apply them from the menu or command palette. Saved searches persist in host preferences. The panel waits for existing preferences before enabling edits.

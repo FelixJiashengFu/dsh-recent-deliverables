@@ -25,15 +25,17 @@ test('VS Code / Qoder IDE extension bundle activates, resolves webview, and hand
   let messageHandler = null
   const posted = []
   const openedUris = []
+  const externalLinks = []
 
   const fakeVscode = {
     Uri: {
+      parse: (url) => new URL(url),
       file: (fsPath) => ({ scheme: 'file', fsPath }),
       joinPath: (baseUri, ...parts) => ({ scheme: 'vscode-webview', fsPath: join(baseUri.fsPath, ...parts) }),
     },
     ViewColumn: { Beside: 2 },
     StatusBarAlignment: { Right: 2 },
-    env: { language: 'zh-CN' },
+    env: { language: 'zh-CN', openExternal: async (uri) => { externalLinks.push(uri.href); return true } },
     workspace: {
       workspaceFolders: [{ uri: { fsPath: ws }, name: 'TestProject' }],
       getConfiguration: () => ({ get: (_k, def) => def }),
@@ -115,4 +117,8 @@ test('VS Code / Qoder IDE extension bundle activates, resolves webview, and hand
   await messageHandler({ id: '5', method: 'saveUiPrefs', params: { patch: { savedSearches } } })
   await messageHandler({ id: '6', method: 'loadUiPrefs' })
   assert.deepEqual(posted.find((m) => m.id === '6')?.result?.savedSearches, savedSearches)
+  assert.deepEqual(externalLinks, [])
+  await messageHandler({ id: '7', method: 'openProjectRepository', params: { url: 'https://example.com/' } })
+  assert.deepEqual(externalLinks, ['https://github.com/FelixJiashengFu/dsh-recent-deliverables'])
+  assert.equal(posted.find((m) => m.id === '7')?.result, true)
 })

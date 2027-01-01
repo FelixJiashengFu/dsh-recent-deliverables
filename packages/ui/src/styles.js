@@ -105,6 +105,7 @@ export const PANEL_CSS = `
   box-shadow:0 28px 68px -16px rgba(0,0,0,0.62),0 6px 18px -4px rgba(0,0,0,0.34);
 }
 .rd-panel-shell{
+  container:rd-panel / inline-size;
   position:relative;z-index:1;flex:1;min-height:0;display:flex;flex-direction:column;
   border-radius:inherit;overflow:hidden;
 }
@@ -175,6 +176,34 @@ export const PANEL_CSS = `
 .rd-sub{font-size:10.5px;color:var(--rd-ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 .rd-head-actions{flex:none;display:flex;align-items:center;gap:3px}
+.rd-head .rd-star{
+  display:inline-flex;align-items:center;justify-content:center;gap:4px;flex:none;box-sizing:border-box;
+  min-height:28px;padding:0 9px;margin-right:3px;border-radius:999px;
+  color:var(--rd-ink);background:var(--rd-surface);border:1px solid var(--rd-line);
+  font:inherit;font-size:11.5px;font-weight:600;line-height:1;white-space:nowrap;text-decoration:none;cursor:pointer;
+}
+.rd-star svg{fill:#ffcf54;stroke:#976005;stroke-width:1.5}
+.rd-root[data-theme="dark"] .rd-star svg{stroke:#ffcf54}
+.rd-head .rd-star:hover{background:var(--rd-surface-strong);border-color:#c98b16}
+.rd-head .rd-star:focus-visible{outline:2px solid var(--rd-accent);outline-offset:2px}
+@container rd-panel (max-width:460px){
+  .rd-star-platform{display:none}
+  .rd-head{gap:7px}
+  .rd-head .rd-star{padding-inline:7px;margin-right:0}
+  .rd-head:has(.rd-now){display:grid;grid-template-columns:auto minmax(0,1fr) auto;row-gap:1px}
+  .rd-head:has(.rd-now) .rd-mark-button{grid-area:1 / 1 / 3 / 2}
+  .rd-head:has(.rd-now) .rd-sub{display:none}
+  .rd-head:has(.rd-now) .rd-head-actions{grid-area:1 / 3 / 3 / 4}
+  .rd-head .rd-now{grid-area:2 / 2;justify-self:start;background:none;border:0;min-height:0;padding:0;box-shadow:none}
+}
+@container rd-panel (max-width:335px){
+  .rd-head{gap:5px;padding-inline:9px}
+  .rd-head-actions{gap:1px}
+}
+@container rd-panel (max-width:312px){
+  .rd-head .rd-star{width:28px;padding:0}
+  .rd-star > span{display:none}
+}
 .rd-now{
   display:inline-flex;align-items:center;gap:5px;min-height:22px;padding:0 7px;
   border-radius:999px;background:var(--rd-surface);border:1px solid var(--rd-line);

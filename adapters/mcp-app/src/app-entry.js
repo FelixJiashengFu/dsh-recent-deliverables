@@ -186,8 +186,8 @@ function createMcpTransport(app, caps, surfaceMode, getLang) {
   if (caps?.openLinks) {
     transport.openExternalLink = async (url) => {
       if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return false
-      await app.openLink({ url })
-      return true
+      const result = await app.openLink({ url })
+      return !result?.isError
     }
   }
 
@@ -357,6 +357,6 @@ function McpAppRoot({ app }) {
   })
 }
 
-const app = new App({ name: 'Recent Deliverables', version: '1.11.0' }, {})
+const app = new App({ name: 'Recent Deliverables', version: '1.11.1' }, {})
 const rootEl = document.getElementById('root')
 createRoot(rootEl).render(React.createElement(McpAppRoot, { app }))

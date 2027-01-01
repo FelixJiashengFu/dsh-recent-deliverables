@@ -7,6 +7,7 @@ import {
   translate,
 } from './i18n.js'
 import { PANEL_CSS } from './styles.js'
+import { PROJECT_REPOSITORY } from './repository.js'
 import { MAX_SAVED_SEARCHES, MAX_SEARCH_LENGTH, normalizeSavedSearches } from '../../core/src/saved-searches.js'
 import {
   blankOrganizer,
@@ -73,6 +74,7 @@ const PLATFORM_COLOR = {
 }
 
 const ICON_PATHS = {
+  star: 'M12 2.5 14.96 8.56 21.65 9.51 16.8 14.22 17.97 20.9 12 17.74 6.03 20.9 7.2 14.22 2.35 9.51 9.04 8.56Z',
   spark: 'M12 3.4l1.9 4.7 4.7 1.9-4.7 1.9L12 16.6l-1.9-4.7L5.4 10l4.7-1.9L12 3.4z',
   refresh: 'M20.5 12a8.5 8.5 0 1 1-2.5-6M20.5 4.5V11h-6.5',
   up: 'M6 14.5l6-6 6 6',
@@ -4192,10 +4194,36 @@ export function createDeliverablesPanel(React) {
                 ),
                 h('span', { className: 'rd-sub' }, t(stats?.presentPending ? 'scan.pending' : 'subtitle')),
               ),
+              renderAmbientStatus(false),
               h(
                 'span',
                 { className: 'rd-head-actions' },
-                renderAmbientStatus(false),
+                h(
+                  'a',
+                  {
+                    className: 'rd-star',
+                    href: PROJECT_REPOSITORY,
+                    target: '_blank',
+                    rel: 'noopener noreferrer',
+                    draggable: false,
+                    title: t('github.star'),
+                    'aria-label': t('github.star'),
+                    onClick: async (event) => {
+                      if (!transport.openProjectRepository && !transport.openExternalLink) return
+                      event.preventDefault()
+                      try {
+                        const opened = transport.openProjectRepository
+                          ? await transport.openProjectRepository()
+                          : await transport.openExternalLink(PROJECT_REPOSITORY)
+                        if (opened === false) showToast(t('github.error'))
+                      } catch {
+                        showToast(t('github.error'))
+                      }
+                    },
+                  },
+                  h(Icon, { name: 'star', size: 14 }),
+                  h('span', null, h('span', { className: 'rd-star-platform' }, 'GitHub '), 'Star'),
+                ),
                 h(
                   'button',
                   {

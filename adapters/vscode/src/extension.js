@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { createDeliverablesService } from '../../../packages/core/src/service.js'
+import { PROJECT_REPOSITORY } from '../../../packages/ui/src/repository.js'
 import { recordActivity, removeActivityPath, migrateActivityPath } from '../../../packages/core/src/activity-store.js'
 import { basenameOf, isJunkFileName, isSkippedDirName, kindOfPath } from '../../../packages/core/src/logic.js'
 import { sep } from 'node:path'
@@ -134,6 +135,9 @@ export function activate(context) {
             break
           case 'open':
             result = await service.open(params.path, params.action || 'open')
+            break
+          case 'openProjectRepository':
+            result = await vscode.env.openExternal(vscode.Uri.parse(PROJECT_REPOSITORY))
             break
           case 'openInHost': {
             const resolved = await service.resolveFile(params.path)
