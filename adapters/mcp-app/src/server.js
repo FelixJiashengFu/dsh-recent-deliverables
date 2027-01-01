@@ -12,7 +12,7 @@ import { resolveDefaultDataDir } from '../../../packages/core/src/activity-store
 import { basenameOf, expandHome, isPathInside } from '../../../packages/core/src/logic.js'
 
 const APP_URI = 'ui://recent-deliverables/app.html'
-const APP_VERSION = '1.10.0'
+const APP_VERSION = '1.11.0'
 const HERE = dirname(fileURLToPath(import.meta.url))
 
 function parseArgs(argv) {

@@ -23,8 +23,8 @@ adapters/
 
 ## 各平台安装与使用
 
-### 1. Antigravity（已完成本地安装 · 1.9.1 Liquid Glass 适配版）
-- 已同步安装至：`~/.gemini/config/plugins/recent-deliverables/`
+### 1. Antigravity
+- 先按下文构建，再运行 `node adapters/antigravity-plugin/scripts/sync.mjs`，将插件安装到 `~/.gemini/config/plugins/recent-deliverables/`
 - **入口**：
   - 右侧辅助栏（`aux_pane`）`+` 菜单 → **最近成品**
   - 左侧全局导航栏（`global`）→ **最近成品**（宽屏自动切换左右分栏预览工作台）
@@ -51,11 +51,11 @@ adapters/
 ### 3. Qoder（原生本地插件）与 VS Code / Cursor / Antigravity IDE / Trae
 - **Qoder 原生本地插件**：
   - 先构建 `mcp-app`，再运行：`node adapters/qoder-plugin/scripts/install-qoder.mjs`
-  - 会自动部署到 `~/.qoder/plugins/cache/local/recent-deliverables/1.9.1/` 并注册到 `installed_plugins_v2.json` 与 `settings.json`。
-- **IDE 扩展安装包（`.vsix`）**：`adapters/vscode/dist/recent-deliverables-1.9.1.vsix`
+  - 会自动部署到 `~/.qoder/plugins/cache/local/recent-deliverables/1.11.0/` 并注册到 `installed_plugins_v2.json` 与 `settings.json`。
+- **IDE 扩展安装包（`.vsix`）**：`adapters/vscode/dist/recent-deliverables-1.11.0.vsix`
 - **安装方式**：
   - 在 VS Code / Cursor / Antigravity IDE / Trae / Qoder IDE 的扩展面板点击 `...` → **Install from VSIX...**（从 VSIX 安装），选择上述 `.vsix` 文件；
-  - 或命令行执行：`code --install-extension adapters/vscode/dist/recent-deliverables-1.9.1.vsix`（Cursor / Trae 等对应替换为 `cursor` / `trae-cn`）。
+  - 或命令行执行：`code --install-extension adapters/vscode/dist/recent-deliverables-1.11.0.vsix`（Cursor / Trae 等对应替换为 `cursor` / `trae-cn`）。
 - **特性**：
   - 左侧活动栏 **最近成品** 图标常驻侧边栏；
   - 底部状态栏显示实时成品计数胶囊，点击快速呼出；
@@ -86,12 +86,18 @@ adapters/
 
 ## 构建与全量测试
 
+构建需要 Node.js（建议 24）、npm 和 Python 3。从 1.11.0 起，`build:all` 只生成构建产物。需要同步本机 Antigravity 时，按上文单独运行安装脚本。
+
 在仓库根目录执行：
 
 ```bash
 # 重新构建全部平台产物（MCP App、Antigravity 插件、.mcpb、.vsix、Desktop）
-npm.cmd run build:all
+npm ci --ignore-scripts
+npm ci --ignore-scripts --prefix adapters/mcp-app
+npm ci --ignore-scripts --prefix adapters/desktop
+npm ci --ignore-scripts --prefix adapters/vscode
+npm run build:all
 
 # 运行全部测试套件
-npm.cmd run test:all
+npm run test:all
 ```

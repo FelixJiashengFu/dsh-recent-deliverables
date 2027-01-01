@@ -59,7 +59,7 @@ test('Desktop Companion server authenticates requests and serves deliverables RE
   const prefsRes = await fetch(`${instance.baseUrl}/api/recent-deliverables.prefs`, {
     method: 'POST',
     headers: { ...headers, 'content-type': 'application/json' },
-    body: JSON.stringify({ language: 'zh', showClock: false }),
+    body: JSON.stringify({ language: 'zh', showClock: false, savedSearches: ['ext:tsv -草稿'] }),
   })
   assert.equal(prefsRes.status, 200)
   const prefs = await prefsRes.json()
@@ -102,6 +102,7 @@ test('Desktop Companion server authenticates requests and serves deliverables RE
 
   const prefsGet = await fetch(`${instance.baseUrl}/api/recent-deliverables.prefs`, { headers })
   assert.equal(prefsGet.headers.get('x-rd-prefs-initialized'), '1')
+  assert.deepEqual((await prefsGet.json()).savedSearches, ['ext:tsv -草稿'])
 
   const metaRes = await fetch(`${instance.baseUrl}/api/recent-deliverables.meta`, {
     method: 'POST',

@@ -5,6 +5,18 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { apply, createPlugin } from '../index.js'
 
+// Only skip when Windows denies creation of the fixture itself.
+async function createTestSymlink(t, target, path, type) {
+  try {
+    await symlink(target, path, type)
+    return true
+  } catch (error) {
+    if (process.platform !== 'win32' || error.code !== 'EPERM' || error.syscall !== 'symlink') throw error
+    t.skip('Windows denied symlink creation (EPERM). Enable Developer Mode or run with symlink privileges.')
+    return false
+  }
+}
+
 async function fixture(t, extra = {}, config = {}, trashFile, operations = {}) {
   const base = await mkdtemp(join(tmpdir(), 'recent-deliverables-'))
   t.after(() => rm(base, { recursive: true, force: true }))
@@ -55,7 +67,7 @@ test('file and desktop routes reject parent traversal and sibling paths', async 
 test('workspace roots may themselves be symlink aliases', async (t) => {
   const { base, root, call, services } = await fixture(t)
   const alias = join(base, 'workspace-alias')
-  await symlink(root, alias, 'dir')
+  if (!await createTestSymlink(t, root, alias, 'dir')) return
   services.workingDirectory.defaultDirectory = alias
   const response = await call('file', join(root, 'inside.txt'))
   assert.equal(response.status, 200)
@@ -65,7 +77,7 @@ test('workspace roots may themselves be symlink aliases', async (t) => {
 test('outside symlinks stay forbidden before and after a scan', async (t) => {
   const { base, root, call } = await fixture(t)
   const link = join(root, 'link.txt')
-  await symlink(join(base, 'outside.txt'), link)
+  if (!await createTestSymlink(t, join(base, 'outside.txt'), link)) return
   for (const action of ['file', 'open']) assert.equal((await call(action, link)).status, 403)
   const list = await (await call('list')).json()
   assert.equal(list.items.some((item) => item.path === link), false)
@@ -75,19 +87,19 @@ test('outside symlinks stay forbidden before and after a scan', async (t) => {
 test('inside symlinks work, but retargeting a listed link grants no outside access', async (t) => {
   const { base, root, call } = await fixture(t)
   const link = join(root, 'link.txt')
-  await symlink(join(root, 'inside.txt'), link)
+  if (!await createTestSymlink(t, join(root, 'inside.txt'), link)) return
   await call('list')
   const response = await call('file', link)
   assert.equal(await response.text(), 'inside')
   await unlink(link)
-  await symlink(join(base, 'outside.txt'), link)
+  if (!await createTestSymlink(t, join(base, 'outside.txt'), link)) return
   for (const action of ['file', 'open']) assert.equal((await call(action, link)).status, 403)
 })
 
 test('requested aliases resolving into the workspace remain readable', async (t) => {
   const { base, root, call } = await fixture(t)
   const alias = join(base, 'workspace-alias')
-  await symlink(root, alias, 'dir')
+  if (!await createTestSymlink(t, root, alias, 'dir')) return
   const response = await call('file', join(alias, 'inside.txt'))
   assert.equal(response.status, 200)
   assert.equal(await response.text(), 'inside')
@@ -104,7 +116,7 @@ test('explicitly presented outside files retain access, without trusting a retar
     sessionController: { list: async () => ({ items: [{ sessionId: 's1', updatedAt: Date.now() }] }) },
   })
   declared = join(base, 'declared.txt')
-  await symlink(join(base, 'outside.txt'), declared)
+  if (!await createTestSymlink(t, join(base, 'outside.txt'), declared)) return
   let list
   for (let attempt = 0; attempt < 30; attempt++) {
     list = await (await call('list')).json()
@@ -117,7 +129,7 @@ test('explicitly presented outside files retain access, without trusting a retar
   assert.equal(await response.text(), 'outside')
   await unlink(declared)
   await writeFile(join(base, 'different.txt'), 'different')
-  await symlink(join(base, 'different.txt'), declared)
+  if (!await createTestSymlink(t, join(base, 'different.txt'), declared)) return
   assert.equal((await call('file', declared)).status, 403)
 })
 
@@ -172,20 +184,26 @@ test('deletion refuses unlisted paths, directories and forged tokens', async (t)
   await access(item.path)
 })
 
-test('a changed file or retargeted link cannot be deleted using a stale ticket', async (t) => {
+test('a changed file cannot be deleted using a stale ticket', async (t) => {
   let calls = 0
   const f = await fixture(t, {}, {}, async () => { calls++ })
   const path = join(f.root, 'inside.txt')
-  let list = await (await f.call('list')).json()
+  const list = await (await f.call('list')).json()
   const item = list.items.find((item) => item.path === path)
   await writeFile(path, 'changed since list with a different size')
   assert.equal((await f.call('delete', path, { path, token: item.deleteToken })).status, 409)
+  assert.equal(calls, 0)
+})
+
+test('a retargeted link cannot be deleted using a stale ticket', async (t) => {
+  let calls = 0
+  const f = await fixture(t, {}, {}, async () => { calls++ })
   const link = join(f.root, 'link.txt')
-  await symlink(path, link)
-  list = await (await f.call('list')).json()
+  if (!await createTestSymlink(t, join(f.root, 'inside.txt'), link)) return
+  const list = await (await f.call('list')).json()
   const linked = list.items.find((item) => item.path === link)
   await unlink(link)
-  await symlink(join(f.base, 'outside.txt'), link)
+  if (!await createTestSymlink(t, join(f.base, 'outside.txt'), link)) return
   assert.equal((await f.call('delete', link, { path: link, token: linked.deleteToken })).status, 409)
   assert.equal(calls, 0)
 })
@@ -197,7 +215,7 @@ test('deleting a link trashes the link and preserves the target', async (t) => {
   })
   const target = join(f.root, 'inside.txt')
   const link = join(f.root, 'link.txt')
-  await symlink(target, link)
+  if (!await createTestSymlink(t, target, link)) return
   const list = await (await f.call('list')).json()
   const item = list.items.find((item) => item.path === link)
   assert.equal((await f.call('delete', link, { path: link, token: item.deleteToken })).status, 200)
@@ -348,24 +366,28 @@ test('rename never overwrites an existing file or accepts separators and Windows
   assert.equal(await readFile(join(f.root, 'taken.txt'), 'utf8'), 'precious')
 })
 
-test('rename rejects forged and stale tickets, including a swapped symlink', async (t) => {
+test('rename rejects forged and stale tickets', async (t) => {
   const f = await fixture(t)
   const item = (await (await f.call('list')).json()).items[0]
   assert.equal((await f.call('rename', '', { path: item.path, token: 'forged', name: 'x.txt' })).status, 403)
   await writeFile(item.path, 'changed')
   assert.equal((await f.call('rename', '', { path: item.path, token: item.deleteToken, name: 'x.txt' })).status, 409)
+})
+
+test('rename rejects a stale ticket for a swapped symlink', async (t) => {
+  const f = await fixture(t)
   const link = join(f.root, 'link.txt')
-  await symlink(item.path, link, 'file')
+  if (!await createTestSymlink(t, join(f.root, 'inside.txt'), link, 'file')) return
   const linkItem = (await (await f.call('list')).json()).items.find((item) => item.path === link)
   await unlink(link)
-  await symlink(join(f.base, 'outside.txt'), link, 'file')
+  if (!await createTestSymlink(t, join(f.base, 'outside.txt'), link, 'file')) return
   assert.equal((await f.call('rename', '', { path: link, token: linkItem.deleteToken, name: 'new-link.txt' })).status, 409)
 })
 
 test('renaming a symlink keeps its target and the link itself', async (t) => {
   const f = await fixture(t)
   const target = join(f.root, 'inside.txt'), link = join(f.root, 'link.txt')
-  await symlink(target, link, 'file')
+  if (!await createTestSymlink(t, target, link, 'file')) return
   const item = (await (await f.call('list')).json()).items.find((item) => item.path === link)
   const response = await f.call('rename', '', { path: link, token: item.deleteToken, name: 'renamed-link.txt' })
   assert.equal(response.status, 200)
@@ -488,12 +510,16 @@ test('organizer discovers workspaces and sessions, and saves labels plus additio
   assert.equal(await readFile(join(extra, 'added.txt'), 'utf8'), 'extra')
 })
 
-test('pausing a nested directory revokes reads and stale mutation tickets even through aliases', async (t) => {
+async function checkPausedDirectory(t, withAlias) {
   let trashed = false
-  const { root, base, call } = await fixture(t, {}, {}, async () => { trashed = true })
+  const { root, call } = await fixture(t, {}, {}, async () => { trashed = true })
   const nested = join(root, 'nested'); await mkdir(nested)
   const file = join(nested, 'private.txt'); await writeFile(file, 'keep this file')
-  await symlink(nested, join(root, 'alias'), 'dir')
+  const paths = [file]
+  if (withAlias) {
+    if (!await createTestSymlink(t, nested, join(root, 'alias'), 'dir')) return
+    paths.push(join(root, 'alias', 'private.txt'))
+  }
   const list = await (await call('list')).json()
   const item = list.items.find((item) => item.path === file)
   const settings = await (await call('organizer')).json()
@@ -501,7 +527,7 @@ test('pausing a nested directory revokes reads and stale mutation tickets even t
   assert.equal((await call('organizer', '', settings)).status, 200)
   const after = await (await call('list')).json()
   assert.equal(after.items.some((entry) => entry.path.startsWith(nested)), false)
-  for (const path of [file, join(root, 'alias', 'private.txt')]) {
+  for (const path of paths) {
     assert.equal((await call('file', path)).status, 403)
     assert.equal((await call('open', path)).status, 403)
   }
@@ -510,7 +536,10 @@ test('pausing a nested directory revokes reads and stale mutation tickets even t
   assert.equal(trashed, false)
   assert.equal(await readFile(file, 'utf8'), 'keep this file')
   assert.equal((await call('file', join(root, 'inside.txt'))).status, 200)
-})
+}
+
+test('pausing a nested directory revokes reads and stale mutation tickets', (t) => checkPausedDirectory(t, false))
+test('pausing a nested directory revokes reads and stale mutation tickets even through aliases', (t) => checkPausedDirectory(t, true))
 
 test('organizer rejects invalid scopes without erasing saved settings and honors profile exclusions', async (t) => {
   const { root, base, call } = await fixture(t, {}, { ignoreRoots: [] })
@@ -559,8 +588,14 @@ test('prefs route seeds defaults, persists theme, material and floating geometry
   assert.equal(defaults.showWeather, false, 'weather stays opt-in in DSH')
   assert.equal(defaults.collapsed, false)
   assert.equal(defaults.size, null)
+  assert.deepEqual(defaults.savedSearches, [])
 
-  const saved = await post({ themeMode: 'dark', glassStyle: 'frosted', collapsed: true, right: 42.4, top: 77, size: { width: 480.6, height: 610 }, language: 'zh', bogus: 'ignored' })
+  const searches = ['ext:pdf 报告', 'is:pinned']
+  const saved = await post({
+    themeMode: 'dark', glassStyle: 'frosted', collapsed: true, right: 42.4, top: 77,
+    size: { width: 480.6, height: 610 }, language: 'zh', bogus: 'ignored',
+    savedSearches: [...searches, searches[0]],
+  })
   assert.equal(saved.status, 200)
   const body = await saved.json()
   assert.equal(body.themeMode, 'dark')
@@ -569,19 +604,23 @@ test('prefs route seeds defaults, persists theme, material and floating geometry
   assert.equal(body.right, 42)
   assert.deepEqual(body.size, { width: 481, height: 610 })
   assert.equal('bogus' in body, false)
+  assert.deepEqual(body.savedSearches, searches)
 
   const invalid = await (await post({ themeMode: 'sepia', glassStyle: 'jelly', size: { width: -4, height: 10 } })).json()
   assert.equal(invalid.themeMode, 'auto')
   assert.equal(invalid.glassStyle, 'liquid')
   assert.equal(invalid.size, null)
   assert.equal(invalid.language, 'zh', 'unrelated saved values survive a patch')
+  assert.deepEqual(invalid.savedSearches, searches)
 
   assert.equal((await post('{not json')).status >= 400, true)
   const again = await get()
   assert.equal(again.headers.get('x-rd-prefs-initialized'), '1')
+  assert.deepEqual((await again.json()).savedSearches, searches)
   const stored = JSON.parse(await readFile(f.prefsFile, 'utf8'))
   assert.equal(stored.version, 1)
   assert.equal(stored.prefs.language, 'zh')
+  assert.deepEqual(stored.prefs.savedSearches, searches)
 })
 
 test('list route honors ?force=1 by bypassing list and scan caches', async (t) => {

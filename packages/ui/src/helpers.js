@@ -1,4 +1,5 @@
 import { AVATAR_IMAGE_TYPES, AVATAR_MAX_BYTES, KIND_CODE, KIND_COLOR, KIND_FILTERS, translate } from './i18n.js'
+import { normalizeSavedSearches } from '../../core/src/saved-searches.js'
 
 export function formatBytes(bytes) {
   if (!Number.isFinite(bytes) || bytes <= 0) return ''
@@ -195,6 +196,7 @@ export function normalizeUiState(value) {
         : 0.38,
     pinnedPaths: normalizePathArray(parsed.pinnedPaths, 200),
     recentPaths: normalizePathArray(parsed.recentPaths, 10),
+    savedSearches: normalizeSavedSearches(parsed.savedSearches),
     avatar: normalizeAvatar(parsed.avatar),
   }
 }

@@ -42,11 +42,13 @@ await build({
 
 const { version } = JSON.parse(await readFile(join(EXT_DIR, 'package.json'), 'utf8'))
 const vsixOut = join(DIST_DIR, `recent-deliverables-${version}.vsix`)
+// Avoid passing Windows paths (possibly containing spaces) through a command shell.
 const isWindows = process.platform === 'win32'
-execFileSync(isWindows ? 'npx.cmd' : 'npx', ['--yes', '@vscode/vsce', 'package', '--no-dependencies', '--out', vsixOut], {
-  cwd: EXT_DIR,
-  stdio: 'inherit',
-  shell: isWindows,
-})
+const npmBin = /npm-cli\.js$/i.test(process.env.npm_execpath || '')
+  ? dirname(process.env.npm_execpath)
+  : join(dirname(process.execPath), 'node_modules', 'npm', 'bin')
+const args = ['--yes', '@vscode/vsce', 'package', '--no-dependencies', '--out', vsixOut]
+if (isWindows) args.unshift(join(npmBin, 'npx-cli.js'))
+execFileSync(isWindows ? process.execPath : 'npx', args, { cwd: EXT_DIR, stdio: 'inherit' })
 
 console.log(`Built VSIX at ${vsixOut}`)

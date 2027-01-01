@@ -7,6 +7,7 @@ import {
   translate,
 } from './i18n.js'
 import { PANEL_CSS } from './styles.js'
+import { MAX_SAVED_SEARCHES, MAX_SEARCH_LENGTH, normalizeSavedSearches } from '../../core/src/saved-searches.js'
 import {
   blankOrganizer,
   categoryFilters,
@@ -95,6 +96,8 @@ const ICON_PATHS = {
   eye: 'M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z',
   newChat: 'M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8.5a1.5 1.5 0 0 1-1.5 1.5H9.5L5.5 20v-3H5a1.5 1.5 0 0 1-1.5-1.5V7A1.5 1.5 0 0 1 5 5.5zM12 8.8v4.8M9.6 11.2h4.8',
   pin: 'M12 17v5M9 4h6l-1 6 3 3H7l3-3z',
+  bookmark: 'M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z',
+  plus: 'M5 12h14M12 5v14',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
   command: 'M9 9V6a2 2 0 1 0-2 2h10a2 2 0 1 0-2-2v12a2 2 0 1 0 2-2H7a2 2 0 1 0 2 2v-3',
   wrench: 'M14.7 6.3a4 4 0 0 0-5.4 5.4l-5.3 5.3a2 2 0 0 0 2.8 2.8l5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.8-2.8z',
@@ -120,6 +123,11 @@ function isAudioExt(ext) {
 
 function isVideoExt(ext) {
   return ['mp4', 'mov', 'webm', 'm4v'].includes(String(ext || '').toLowerCase())
+}
+
+function usesTextPreview(item) {
+  return item.kind === 'text' || item.kind === 'web' ||
+    ['md', 'markdown', 'csv', 'tsv', 'json'].includes(String(item.ext || '').toLowerCase())
 }
 
 function badgeCodeOf(item) {
@@ -193,6 +201,107 @@ export function createDeliverablesPanel(React) {
     )
   }
 
+  function SearchBar({ query, setQuery, saved, prefsStatus, onSave, t, resolvedTheme, glassDisabled }) {
+    const [open, setOpen] = React.useState(false)
+    const bar = React.useRef(null)
+    const toggle = React.useRef(null)
+    const current = query.trim()
+    const alreadySaved = saved.includes(current)
+
+    React.useEffect(() => {
+      if (!open) return
+      const anchor = bar.current
+      const panel = anchor.closest('.rd-workbench-left, .rd-panel-body')
+      const fit = () => {
+        const bottom = Math.min(window.innerHeight, panel?.getBoundingClientRect().bottom ?? window.innerHeight)
+        const room = Math.max(0, bottom - anchor.getBoundingClientRect().bottom - 12)
+        anchor.style.setProperty('--rd-search-room', room + 'px')
+      }
+      fit()
+      const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(fit) : null
+      if (panel) observer?.observe(panel)
+      window.addEventListener('resize', fit)
+      const dismiss = (event) => {
+        if (outsidePanel(event, bar.current)) setOpen(false)
+      }
+      document.addEventListener('pointerdown', dismiss, true)
+      document.addEventListener('focusin', dismiss, true)
+      return () => {
+        observer?.disconnect()
+        window.removeEventListener('resize', fit)
+        document.removeEventListener('pointerdown', dismiss, true)
+        document.removeEventListener('focusin', dismiss, true)
+      }
+    }, [open])
+
+    const apply = (value) => {
+      setQuery(value)
+      setOpen(false)
+      bar.current?.querySelector('input')?.focus()
+    }
+    const change = (next) => {
+      onSave(next)
+      toggle.current?.focus()
+    }
+    const limit = saved.length >= MAX_SAVED_SEARCHES
+      ? t('search.full', { n: MAX_SAVED_SEARCHES })
+      : !normalizeSavedSearches([current]).length
+        ? t('search.invalid', { n: MAX_SEARCH_LENGTH })
+        : ''
+    return h(
+      'div',
+      {
+        className: 'rd-search-bar', ref: bar,
+        onKeyDownCapture: (event) => {
+          if (open && event.key === 'Escape' && !event.isComposing) {
+            event.preventDefault()
+            event.stopPropagation()
+            setOpen(false)
+            toggle.current?.focus()
+          }
+        },
+      },
+      h(GlassSearchInput, {
+        value: query, onValueChange: setQuery, placeholder: t('search.placeholder'),
+        clearLabel: t('search.clear'), 'aria-label': t('search'), theme: resolvedTheme,
+        glassDisabled, start: h(Icon, { name: 'search', size: 13 }),
+      }),
+      h('button', {
+        type: 'button', className: 'rd-icon rd-bookmark', ref: toggle,
+        title: t('search.saved'), 'aria-label': t('search.saved'), 'aria-expanded': open,
+        'data-saved': alreadySaved, onClick: () => setOpen(!open),
+      }, h(Icon, { name: 'bookmark', size: 17 })),
+      open && h('div', { className: 'rd-saved', role: 'group', 'aria-label': t('search.saved') },
+        h('div', { className: 'rd-saved-heading' }, t('search.saved'),
+          h('span', null, saved.length + ' / ' + MAX_SAVED_SEARCHES)),
+        prefsStatus !== 'ready' && h('div', { className: 'rd-search-hint', role: 'status' },
+          t(prefsStatus === 'loading' ? 'search.loading' : 'search.unavailable')),
+        prefsStatus === 'ready' && current && !alreadySaved && (limit
+          ? h('div', { className: 'rd-search-hint', role: 'status' }, limit)
+          : h('button', {
+              type: 'button', className: 'rd-query-action rd-save-current',
+              onClick: () => change([current, ...saved]),
+            }, h(Icon, { name: 'plus', size: 14 }), t('search.save'))),
+        ...(prefsStatus === 'ready' ? saved : []).map((value) =>
+          h('div', { className: 'rd-query-row', key: value },
+            h('button', {
+              type: 'button', className: 'rd-query-action', title: value,
+              'aria-current': current === value, onClick: () => apply(value),
+            }, h(Icon, { name: current === value ? 'check' : 'search', size: 13 }), h('span', null, value)),
+            h('button', {
+              type: 'button', className: 'rd-icon', title: t('search.remove', { value }),
+              'aria-label': t('search.remove', { value }), onClick: () => change(saved.filter((q) => q !== value)),
+            }, h(Icon, { name: 'close', size: 13 })),
+          ),
+        ),
+        prefsStatus === 'ready' && !saved.length && h('div', { className: 'rd-search-hint' }, t('search.hint')),
+        h('div', { className: 'rd-search-examples' },
+          ...['ext:pdf -draft', 'is:pinned', 'is:present'].map((value) =>
+            h('button', { key: value, type: 'button', className: 'rd-chip', onClick: () => apply(value) }, value))),
+      ),
+    )
+  }
+
   function Character({ avatar, size = 20 }) {
     if (avatar?.kind === 'image') return h('img', { src: avatar.value, alt: '', className: 'rd-avatar-image' })
     if (avatar?.kind === 'emoji') return h('span', { className: 'rd-avatar-emoji', 'aria-hidden': 'true' }, avatar.value)
@@ -248,6 +357,10 @@ export function createDeliverablesPanel(React) {
     ]
 
     React.useEffect(() => setActiveIdx(0), [text])
+    React.useEffect(() => {
+      const active = dialogRef.current?.querySelector('.rd-palette-item[data-active="true"]')
+      active?.scrollIntoView?.({ block: 'nearest' })
+    }, [activeIdx, text])
 
     const runEntry = (entry) => {
       if (!entry) return
@@ -1078,6 +1191,7 @@ export function createDeliverablesPanel(React) {
     const [settingsOpen, setSettingsOpen] = React.useState(false)
     const [avatarLoading, setAvatarLoading] = React.useState(false)
     const [query, setQuery] = React.useState(() => (typeof initialQuery === 'string' ? initialQuery : ''))
+    const [prefsStatus, setPrefsStatus] = React.useState('loading')
     const [preview, setPreview] = React.useState(null)
     const [previewState, setPreviewState] = React.useState({ status: 'idle', data: null, blobUrl: null, view: 'rendered', error: null })
     const [pending, setPending] = React.useState(null)
@@ -1251,10 +1365,19 @@ export function createDeliverablesPanel(React) {
 
     React.useEffect(() => {
       let cancelled = false
-      if (typeof transport.loadUiPrefs !== 'function') return undefined
-      Promise.resolve(transport.loadUiPrefs())
+      if (typeof transport.loadUiPrefs !== 'function') {
+        setPrefsStatus('ready')
+        return undefined
+      }
+      // A save replaces the whole array. Never send it while the initial read is pending.
+      setPrefsStatus('loading')
+      Promise.resolve().then(() => transport.loadUiPrefs())
         .then((loaded) => {
-          if (cancelled || !loaded) return
+          if (cancelled) return
+          if (!loaded) {
+            setPrefsStatus('error')
+            return
+          }
           const normalized = normalizeUiState(loaded)
           const overrides = initialOverridesRef.current
           setUi((current) => {
@@ -1270,12 +1393,13 @@ export function createDeliverablesPanel(React) {
               collapsed: isFloating ? merged.collapsed : false,
             }
           })
+          setPrefsStatus('ready')
           if (normalized.avatar?.kind === 'emoji') setAvatarDraft(normalized.avatar.value)
           if (normalized.right !== null && normalized.top !== null && !dirtyPrefKeysRef.current.has('right') && !dirtyPrefKeysRef.current.has('top')) {
             setPosition({ right: normalized.right, top: normalized.top })
           }
         })
-        .catch(() => {})
+        .catch(() => { if (!cancelled) setPrefsStatus('error') })
       return () => { cancelled = true }
     }, [transport, isFloating])
 
@@ -1489,7 +1613,11 @@ export function createDeliverablesPanel(React) {
       }
     }, [ui.showWeather, isFloating, ui.collapsed, loadWeather])
 
-    React.useEffect(() => setRowLimit(ROW_BATCH), [ui.filter, ui.directory, ui.filterMode, query])
+    React.useEffect(() => {
+      setRowLimit(ROW_BATCH)
+      setKbIndex(-1)
+      if (listRef.current) listRef.current.scrollTop = 0
+    }, [ui.filter, ui.directory, ui.filterMode, query])
 
     // Floating-only outside-click collapse.
     React.useEffect(() => {
@@ -1565,15 +1693,6 @@ export function createDeliverablesPanel(React) {
         note: typeof preview.note === 'string' ? preview.note : '',
         saving: false,
       })
-      const ext = String(preview.ext || '').toLowerCase()
-      const isRichText =
-        preview.kind === 'text' ||
-        preview.kind === 'web' ||
-        ext === 'md' ||
-        ext === 'markdown' ||
-        ext === 'csv' ||
-        ext === 'tsv' ||
-        ext === 'json'
       const hasUrl = typeof transport.getFileUrl === 'function'
       if (preview.previewable !== true) {
         setPreviewState((prev) => {
@@ -1583,7 +1702,7 @@ export function createDeliverablesPanel(React) {
         return undefined
       }
       if (hasUrl) {
-        if (!isRichText || typeof transport.fetchText !== 'function') {
+        if (!usesTextPreview(preview) || typeof transport.fetchText !== 'function') {
           setPreviewState((prev) => {
             if (prev.blobUrl) URL.revokeObjectURL(prev.blobUrl)
             return { status: 'idle', data: null, blobUrl: null, view: 'rendered', error: null }
@@ -1600,6 +1719,7 @@ export function createDeliverablesPanel(React) {
             if (cancelled) return
             setPreviewState({
               status: 'ready',
+              path: preview.path,
               data: { kind: preview.kind, ext: preview.ext, bytes: preview.bytes, text: res.text, truncated: res.truncated },
               blobUrl: null,
               view: 'rendered',
@@ -1607,7 +1727,7 @@ export function createDeliverablesPanel(React) {
             })
           })
           .catch(() => {
-            if (!cancelled) setPreviewState({ status: 'idle', data: null, blobUrl: null, view: 'rendered', error: null })
+            if (!cancelled) setPreviewState({ path: preview.path, status: 'error', data: null, blobUrl: null, view: 'rendered', error: null })
           })
         return () => { cancelled = true }
       }
@@ -1624,12 +1744,13 @@ export function createDeliverablesPanel(React) {
           if (data?.kind === 'pdf' && data?.base64) {
             createdBlobUrl = base64ToBlobUrl(data.base64, 'application/pdf')
           }
-          setPreviewState({ status: 'ready', data, blobUrl: createdBlobUrl, view: 'rendered', error: null })
+          setPreviewState({ path: preview.path, status: 'ready', data, blobUrl: createdBlobUrl, view: 'rendered', error: null })
         })
         .catch((err) => {
           if (cancelled) return
           setPreviewState({
             status: 'error',
+            path: preview.path,
             data: null,
             blobUrl: null,
             view: 'rendered',
@@ -3225,7 +3346,7 @@ export function createDeliverablesPanel(React) {
                 ext,
                 csvSort,
                 (col) => setCsvSort((s) => ({ col, dir: s.col === col && s.dir === 'asc' ? 'desc' : 'asc' })),
-                t('preview.truncated'),
+                { React, t, fileKey: item.path },
               )
         } else if (isJson) {
           inner = previewState.view === 'code'
@@ -3241,7 +3362,7 @@ export function createDeliverablesPanel(React) {
           h(
             'div',
             { className: 'rd-preview-bar' },
-            h('span', null, formatBytes(item.bytes) || item.name, previewState.data?.truncated ? ` · ${t('preview.truncated')}` : ''),
+            h('span', null, formatBytes(item.bytes) || item.name, previewState.data?.truncated ? ` · ${t('preview.partial')}` : ''),
             h(
               'div',
               { style: { display: 'flex', gap: '6px' } },
@@ -3285,7 +3406,14 @@ export function createDeliverablesPanel(React) {
         )
 
       let body
-      if (item.kind === 'media') {
+      // An iframe with a CSV/TSV URL starts a browser download even if replaced
+      // on the next render. Wait for this file's text, including on first paint.
+      const usesAsyncPreview = item.previewable === true && (fileUrl
+        ? usesTextPreview(item) && typeof transport.fetchText === 'function'
+        : typeof transport.readFile === 'function')
+      if (usesAsyncPreview && previewState.path !== item.path) {
+        body = h('div', { className: 'rd-status', role: 'status' }, h('span', { className: 'rd-spinner' }), h('span', null, t('previewLoading')))
+      } else if (item.kind === 'media') {
         const mediaSrc = fileUrl || previewState.data?.dataUrl
         if (mediaSrc) {
           body = h(
@@ -3301,8 +3429,8 @@ export function createDeliverablesPanel(React) {
       } else if (fileUrl) {
         if (item.kind === 'image') {
           body = renderImageBody(fileUrl)
-        } else if (typeof previewState.data?.text === 'string') {
-          body = renderRichTextBody(previewState.data.text)
+        } else if (usesAsyncPreview) {
+          if (typeof previewState.data?.text === 'string') body = renderRichTextBody(previewState.data.text)
         } else if (item.previewable === true) {
           body = h('iframe', {
             className: `rd-frame${item.kind === 'pdf' ? ' rd-frame-pdf' : ''}`,
@@ -3629,6 +3757,10 @@ export function createDeliverablesPanel(React) {
       { id: 'sort-newest', label: `${t('sort.label')}: ${t('sort.newest')}`, keywords: 'sort time', run: () => updatePreference({ sortBy: 'newest' }) },
       { id: 'view-grid', label: `${t('view.grid')}`, keywords: 'layout cards', run: () => updatePreference({ viewMode: 'grid' }) },
       { id: 'view-list', label: `${t('view.list')}`, keywords: 'layout rows', run: () => updatePreference({ viewMode: 'list' }) },
+      ...ui.savedSearches.map((value) => ({
+        id: 'search-' + value, label: t('search.apply', { value }), keywords: 'search saved',
+        run: () => setQuery(value),
+      })),
     ]
 
     const onListKeyDown = (event) => {
@@ -3672,15 +3804,9 @@ export function createDeliverablesPanel(React) {
       h(
         'div',
         { className: 'rd-tools' },
-        h(GlassSearchInput, {
-          value: query,
-          onValueChange: setQuery,
-          placeholder: t('search.placeholder'),
-          clearLabel: t('search.clear'),
-          'aria-label': t('search'),
-          theme: resolvedTheme,
-          glassDisabled,
-          start: h(Icon, { name: 'search', size: 13 }),
+        h(SearchBar, {
+          query, setQuery, saved: ui.savedSearches, prefsStatus, t, resolvedTheme, glassDisabled,
+          onSave: (savedSearches) => updatePreference({ savedSearches }),
         }),
         h(
           'div',

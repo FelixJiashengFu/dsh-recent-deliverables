@@ -476,6 +476,7 @@ test('the registered panel server-renders as a floating liquid-glass surface', a
   assert.ok(html.includes('rd-panel-shell'))
   assert.ok(html.includes('data-theme="dark"'), 'follow-host theme comes from the DSH theme service')
   assert.ok(html.includes('rd-gsearch'), 'liquid-glass search field renders')
+  assert.ok(html.includes('rd-bookmark'), 'saved searches are available in the committed browser client')
   assert.ok(!html.includes('html,body{'))
 })
 

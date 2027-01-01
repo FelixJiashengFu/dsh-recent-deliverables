@@ -103,8 +103,16 @@ test('VS Code / Qoder IDE extension bundle activates, resolves webview, and hand
   assert.equal(openedUris.length, 1)
   assert.equal(openedUris[0].fsPath, await realpath(item.path))
 
-  // Security: openInHost must reject paths outside known workspace roots.
-  await messageHandler({ id: '4', method: 'openInHost', params: { path: '/etc/hosts' } })
+  // Exercise an existing file outside the workspace on every OS.
+  const outside = join(base, 'outside.md')
+  await writeFile(outside, 'Outside the workspace')
+  await messageHandler({ id: '4', method: 'openInHost', params: { path: outside } })
   const deniedMsg = posted.find((m) => m.id === '4')
   assert.equal(deniedMsg?.error?.status, 403)
+  assert.equal(openedUris.length, 1)
+
+  const savedSearches = ['"project notes" -draft']
+  await messageHandler({ id: '5', method: 'saveUiPrefs', params: { patch: { savedSearches } } })
+  await messageHandler({ id: '6', method: 'loadUiPrefs' })
+  assert.deepEqual(posted.find((m) => m.id === '6')?.result?.savedSearches, savedSearches)
 })

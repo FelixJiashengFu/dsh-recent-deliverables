@@ -273,12 +273,11 @@ export function renderMarkdownPreview(h, text, { onOpenLink, onCopy } = {}) {
  * Quote-aware CSV/TSV parser (capped safely for UI responsiveness).
  */
 export function parseDelimitedRows(text, delimiter = ',', maxRows = 500) {
-  const src = String(text || '').replace(/\r\n?/g, '\n')
+  const src = String(text || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
   const rows = []
   let row = []
   let field = ''
   let inQuotes = false
-  let truncated = false
 
   for (let i = 0; i < src.length; i += 1) {
     const ch = src[i]
@@ -305,52 +304,96 @@ export function parseDelimitedRows(text, delimiter = ',', maxRows = 500) {
       field = ''
       if (row.some((c) => c.length > 0)) rows.push(row)
       row = []
-      if (rows.length >= maxRows + 1) {
-        truncated = true
-        break
-      }
+      // A trailing newline after exactly maxRows records does not imply
+      // truncation. Look for one further non-empty record.
+      if (rows.length > maxRows + 1) break
     } else {
       field += ch
     }
   }
-  if (!truncated && (field.length > 0 || row.length > 0)) {
+  if (field.length > 0 || row.length > 0) {
     row.push(field)
     if (row.some((c) => c.length > 0)) rows.push(row)
   }
-  return { headers: rows[0] || [], rows: rows.slice(1), truncated }
+  return { headers: rows[0] || [], rows: rows.slice(1, maxRows + 1), truncated: rows.length > maxRows + 1 }
 }
 
-export function renderCsvPreview(h, text, ext, sortState, onSort, truncatedLabel) {
-  const delimiter = ext === 'tsv' ? '\t' : ','
-  const parsed = parseDelimitedRows(text, delimiter, 500)
-  if (parsed.headers.length === 0) {
-    return h('pre', { className: 'rd-text-preview' }, text)
-  }
-  const col = sortState?.col ?? -1
-  const dir = sortState?.dir === 'desc' ? -1 : 1
-  const rows = col >= 0
-    ? [...parsed.rows].sort((a, b) => {
-        const av = a[col] ?? ''
-        const bv = b[col] ?? ''
-        const an = Number(av)
-        const bn = Number(bv)
-        if (av !== '' && bv !== '' && Number.isFinite(an) && Number.isFinite(bn)) return (an - bn) * dir
-        return String(av).localeCompare(String(bv)) * dir
-      })
-    : parsed.rows
+const MAX_PREVIEW_COLUMNS = 100
 
-  const numericCols = parsed.headers.map((_, ci) => {
-    const sample = parsed.rows.slice(0, 50).map((r) => String(r[ci] ?? '').trim()).filter(Boolean)
+function prepareTable(text, ext) {
+  const parsed = parseDelimitedRows(text, ext === 'tsv' ? '\t' : ',')
+  const headers = parsed.headers.slice(0, MAX_PREVIEW_COLUMNS)
+  const rows = parsed.rows.map((row) => row.slice(0, headers.length))
+  const numericCols = headers.map((_, ci) => {
+    const sample = rows.slice(0, 50).map((r) => String(r[ci] ?? '').trim()).filter(Boolean)
     return sample.length > 0 && sample.every((v) => /^-?\d+(?:\.\d+)?%?$/.test(v))
   })
+  return { headers, rows, numericCols, truncated: parsed.truncated, wide: parsed.headers.length > headers.length }
+}
+
+function CsvPreview({ React, h, text, ext, sortState, onSort, t }) {
+  const [filter, setFilter] = React.useState('')
+  const inputRef = React.useRef(null)
+  const parsed = React.useMemo(() => prepareTable(text, ext), [text, ext])
+  const { numericCols } = parsed
+  const col = sortState?.col ?? -1
+  const dir = sortState?.dir === 'desc' ? -1 : 1
+  const query = filter.trim()
+  const body = React.useMemo(() => {
+    const match = query ? new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu') : null
+    const rows = match ? parsed.rows.filter((row) => row.some((cell) => match.test(cell))) : [...parsed.rows]
+    if (col >= 0) rows.sort((a, b) => {
+      const av = a[col] ?? ''
+      const bv = b[col] ?? ''
+      const an = Number(av)
+      const bn = Number(bv)
+      if (av !== '' && bv !== '' && Number.isFinite(an) && Number.isFinite(bn)) return (an - bn) * dir
+      return av.localeCompare(bv) * dir
+    })
+    // Highlight only the first hit per cell, even for long repetitive fields.
+    return rows.map((row, ri) => h('tr', { key: ri }, ...parsed.headers.map((_, ci) => {
+      const value = row[ci] ?? ''
+      const hit = match?.exec(value)
+      const props = { key: ci, className: numericCols[ci] ? 'is-num' : undefined }
+      if (!hit) return h('td', props, value)
+      return h('td', props, value.slice(0, hit.index), h('mark', { className: 'rd-mark' }, hit[0]), value.slice(hit.index + hit[0].length))
+    })))
+  }, [parsed, query, col, dir, h])
+
+  if (parsed.headers.length === 0) return h('pre', { className: 'rd-text-preview' }, text)
   return h(
     'div',
     { className: 'rd-csv-preview' },
     h(
       'div',
       { className: 'rd-csv-meta' },
-      `${parsed.rows.length} ${parsed.rows.length === 1 ? 'row' : 'rows'} × ${parsed.headers.length} ${parsed.headers.length === 1 ? 'col' : 'cols'}`,
-      parsed.truncated && truncatedLabel ? ` · ${truncatedLabel}` : '',
+      h('div', { className: 'rd-csv-filter' },
+        h('input', {
+          className: 'rd-meta-input',
+          type: 'text',
+          role: 'searchbox',
+          ref: inputRef,
+          value: filter,
+          maxLength: 256,
+          placeholder: t('preview.filterRows'),
+          'aria-label': t('preview.filterRows'),
+          onChange: (e) => setFilter(e.target.value),
+        }),
+        filter ? h('button', {
+          type: 'button',
+          className: 'rd-link',
+          title: t('preview.clearFilter'),
+          'aria-label': t('preview.clearFilter'),
+          onClick: () => { setFilter(''); inputRef.current?.focus() },
+        }, '×') : null,
+      ),
+      h('span', { role: 'status' },
+        [
+          t('preview.rowCount', { shown: body.length, total: parsed.rows.length, columns: parsed.headers.length }),
+          parsed.truncated && t('preview.truncated'),
+          parsed.wide && t('preview.truncatedColumns'),
+        ].filter(Boolean).join(' · '),
+      ),
     ),
     h(
       'div',
@@ -367,7 +410,11 @@ export function renderCsvPreview(h, text, ext, sortState, onSort, truncatedLabel
             ...parsed.headers.map((header, idx) =>
               h(
                 'th',
-                { key: idx, className: numericCols[idx] ? 'is-num' : undefined },
+                {
+                  key: idx,
+                  className: numericCols[idx] ? 'is-num' : undefined,
+                  'aria-sort': col === idx ? (dir === 1 ? 'ascending' : 'descending') : undefined,
+                },
                 h(
                   'button',
                   {
@@ -385,13 +432,17 @@ export function renderCsvPreview(h, text, ext, sortState, onSort, truncatedLabel
         h(
           'tbody',
           null,
-          ...rows.map((row, ri) =>
-            h('tr', { key: ri }, ...parsed.headers.map((_, ci) => h('td', { key: ci, className: numericCols[ci] ? 'is-num' : undefined }, row[ci] ?? ''))),
-          ),
+          query && body.length === 0
+            ? h('tr', null, h('td', { className: 'rd-csv-empty', colSpan: parsed.headers.length }, t('preview.noRows')))
+            : body,
         ),
       ),
     ),
   )
+}
+
+export function renderCsvPreview(h, text, ext, sortState, onSort, { React, t, fileKey }) {
+  return h(CsvPreview, { key: fileKey, React, h, text, ext, sortState, onSort, t })
 }
 
 function JsonNode({ h, name, value, depth, path, collapsedMap, onToggle }) {

@@ -89,11 +89,12 @@ test('MCP App server initializes, exposes Antigravity entrypoints, serves single
 
   const savePrefs = await client.callTool({
     name: 'rd_save_ui_prefs',
-    arguments: { patch: { language: 'zh', showClock: false } },
+    arguments: { patch: { language: 'zh', showClock: false, savedSearches: ['ext:csv -draft'] } },
   })
   assert.equal(savePrefs.structuredContent.language, 'zh')
   const getPrefs = await client.callTool({ name: 'rd_get_ui_prefs', arguments: {} })
   assert.equal(getPrefs.structuredContent.showClock, false)
+  assert.deepEqual(getPrefs.structuredContent.savedSearches, ['ext:csv -draft'])
 
   const orgRes = await client.callTool({ name: 'rd_get_organizer', arguments: {} })
   const org = orgRes.structuredContent

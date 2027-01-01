@@ -2,18 +2,40 @@
 
 **做出来的文件，都在手边。** 一个基于 **Apple Liquid Glass（WebGL2 + 弹簧物理）** 打造的多平台成品工作台与悬浮面板，覆盖 **Antigravity、Claude（Desktop / Cowork / Code）、Qoder、VS Code / Cursor / Trae、独立桌面伴侣窗与 DeepSeek Harness (DSH)**，集中查看 PDF、网页、Office、图片与文本，支持实时分栏预览、直接改名、分类整理、附带进对话或一键用系统应用打开。
 
-![Recent Deliverables 1.10.0：Apple Liquid Glass 质感、Antigravity 深度适配与多平台分栏工作台](https://raw.githubusercontent.com/FelixJiashengFu/dsh-recent-deliverables/main/docs/images/hero.png)
+![Recent Deliverables：Apple Liquid Glass 质感、Antigravity 深度适配与多平台分栏工作台](https://raw.githubusercontent.com/FelixJiashengFu/dsh-recent-deliverables/main/docs/images/hero.png)
 
-[下载最新版](https://github.com/FelixJiashengFu/dsh-recent-deliverables/releases/latest) · [安装说明](./INSTALL.md) · [多平台适配指南](./docs/MULTI_PLATFORM.md) · [更新记录](./CHANGELOG.md) · [English](#english)
+[下载最新版](https://github.com/FelixJiashengFu/dsh-recent-deliverables/releases/latest) · [安装说明](https://github.com/FelixJiashengFu/dsh-recent-deliverables/blob/main/INSTALL.md) · [多平台适配指南](https://github.com/FelixJiashengFu/dsh-recent-deliverables/blob/main/docs/MULTI_PLATFORM.md) · [更新记录](https://github.com/FelixJiashengFu/dsh-recent-deliverables/blob/main/CHANGELOG.md) · [English](#english)
+
+## 1.11.0 · 保存搜索，在表格里查数据
+
+在 DeepSeek Harness 桌面版安装或更新 [npm 包 `dsh-recent-deliverables`](https://www.npmjs.com/package/dsh-recent-deliverables)，完成后完全退出并重新打开 DSH。
+
+```bash
+dsh plugin --profile desktop add dsh-recent-deliverables@latest --ignore-scripts
+```
+
+旧包 `@jiashengfu/dsh-recent-deliverables` 已更名并停止更新。如果插件列表里仍有旧包，请先按[迁移步骤](https://github.com/FelixJiashengFu/dsh-recent-deliverables/blob/main/INSTALL.md)移除旧条目。
+
+| 想找什么 | 在文件搜索框中输入 |
+| --- | --- |
+| 名称或说明里含“实验记录”的 CSV，排除草稿 | `“实验记录” ext:csv -草稿` |
+| 指定文件夹内已置顶的 PDF 或 Markdown | `in:"Lab Notes" is:pinned ext:pdf ext:md` |
+| 2026 年 12 月修改过、未标为归档的文件 | `after:2026-12-01 before:2027-01-01 -tag:归档` |
+
+- **保存与复用**。点搜索框右侧的书签，选择「保存当前搜索」。可保存 12 条单行查询，每条最多 256 个字符。点书签或按 `Ctrl+K` / `⌘K` 调用。当前分类和目录筛选仍然有效。只有主动保存的查询写入宿主的本地偏好。
+- **日期与短语**。按本地时区判断文件修改时间。`after:` 包含当天，`before:` 不含当天。用英文或中文双引号保留短语中的空格，用 `-` 排除词语、标签或整个筛选条件。
+- **在表格中筛选**。打开 CSV 或 TSV，在预览上方输入关键词，可跨列过滤、查看匹配数并按列排序。筛选只覆盖预览载入的内容，最多 500 行数据、100 列。表格缩减时会显示提示，原文件保持不变。
+
+![使用示例数据保存搜索并筛选 CSV 中的金属样品](https://raw.githubusercontent.com/FelixJiashengFu/dsh-recent-deliverables/main/docs/images/saved-searches.png)
 
 ## 多平台支持（Antigravity / Claude / Qoder / VS Code / 独立桌面 / DSH）
 
-本仓库已提取共享核心（`packages/core`）与共享 React / Liquid Glass 界面（`packages/ui`），同步构建并支持以下 6 类宿主与运行形态（详细安装见 [多平台适配指南](./docs/MULTI_PLATFORM.md)）：
+本仓库已提取共享核心（`packages/core`）与共享 React / Liquid Glass 界面（`packages/ui`），同步构建并支持以下 6 类宿主与运行形态（详细安装见 [多平台适配指南](https://github.com/FelixJiashengFu/dsh-recent-deliverables/blob/main/docs/MULTI_PLATFORM.md)）：
 
 - **Antigravity**：`adapters/antigravity-plugin`（1.8.0 深度适配：`aux_pane` 右侧边栏 + `global` 全局分栏预览工作台、`Antigravity Artifacts` 自动归并、`present_deliverable` 显式交付、多文件附带进对话与 `hooks.json` 生命周期自动追踪）
 - **Claude Desktop / Cowork / Code**：`adapters/claude`（`.mcpb` Desktop 扩展包与 `claude-plugin` 命令行插件；桌面端交互式 UI，纯终端自动降级文本清单）
 - **Qoder**：`adapters/qoder-plugin`（原生本地插件 `recent-deliverables@local` + MCP 服务端）
-- **VS Code / Cursor / Antigravity IDE / Trae**：`adapters/vscode`（`recent-deliverables-1.10.0.vsix` 侧边栏 Webview + 状态栏计数胶囊）
+- **VS Code / Cursor / Antigravity IDE / Trae**：`adapters/vscode`（`recent-deliverables-1.11.0.vsix` 侧边栏 Webview + 状态栏计数胶囊）
 - **独立桌面悬浮窗（QoderWork / 通用）**：`adapters/desktop`（`127.0.0.1` 随机令牌鉴权服务 + Edge/Chrome `--app` 置顶独立窗口，支持平铺 / 悬浮胶囊切换）
 - **DeepSeek Harness (DSH)**：根目录 `index.js`、`client.js`、`cordis.patch.yml` 保持向后兼容；1.9.0 起浮动面板同样使用 Apple Liquid Glass
 
@@ -58,7 +80,7 @@
 | 点一下小垃圾桶 | 把这一份文件移到系统废纸篓 / 回收站 |
 | 按住垃圾桶向下拖 | 连续选中多份文件，松手后统一移到废纸篓；边缘自动滚动 |
 | 点「多选」 | 在原有提示区切换操作按钮，列表不被往下挤；复选框占用原文件图标位置，行高和文字宽度保持不变 |
-| 轻触 / 悬停文件名，再点一下 | 文件名以半透明提示可编辑，直接输入新名字；Enter 保存、Esc 取消，失焦也会保存 |
+| 单击文件名预览，双击或按 F2 重命名 | Enter 保存、Esc 取消，失焦也会保存 |
 | 点左上角图标 | 切换中文 / English、外观与语言、玻璃材质 / 深浅色，或选择自己的图标 / 卡通形象 |
 | 点击浮窗外（DSH 悬浮模式） | 自动收成小胶囊，原来的按钮或输入仍正常响应 |
 
@@ -144,8 +166,8 @@
 
 支持 **Windows、macOS 与 Linux**（依赖 `trash` 调用系统回收站 / 废纸篓，需 Node.js **18.17.0+**）：
 
-- **Antigravity / Claude Desktop / Qoder / VS Code / 独立桌面**：从 [GitHub Releases](https://github.com/FelixJiashengFu/dsh-recent-deliverables/releases/latest) 获取 `recent-deliverables.mcpb` 或 `recent-deliverables-1.10.0.vsix`，或按 [多平台适配指南](./docs/MULTI_PLATFORM.md) 构建与本地同步（Antigravity 仓库已包含 `node scripts/build-all.mjs` 一键同步至 `~/.gemini/config/plugins/recent-deliverables/`）。
-- **DeepSeek Harness (DSH)**：从 [GitHub Releases](https://github.com/FelixJiashengFu/dsh-recent-deliverables/releases/latest) 下载 `dsh-recent-deliverables-1.10.0.tgz`，通过 `dsh plugin add` CLI 或解压至本地目录安装，详见 [INSTALL.md](./INSTALL.md)。若 npm 注册表尚未同步最新版，请优先使用 GitHub Releases 包；升级 DSH 插件后需**完全退出并重新打开 DSH**。
+- **Antigravity / Claude Desktop / Qoder / VS Code / 独立桌面**：从 [GitHub Releases](https://github.com/FelixJiashengFu/dsh-recent-deliverables/releases/latest) 获取 `recent-deliverables.mcpb` 或 `recent-deliverables-1.11.0.vsix`，或按 [多平台适配指南](https://github.com/FelixJiashengFu/dsh-recent-deliverables/blob/main/docs/MULTI_PLATFORM.md) 构建与本地同步。要安装 Antigravity 插件，构建后另行运行 `node adapters/antigravity-plugin/scripts/sync.mjs`。
+- **DeepSeek Harness (DSH)**：从 [GitHub Releases](https://github.com/FelixJiashengFu/dsh-recent-deliverables/releases/latest) 下载 `dsh-recent-deliverables-1.11.0.tgz`，通过 `dsh plugin add` CLI 或解压至本地目录安装，详见 [INSTALL.md](https://github.com/FelixJiashengFu/dsh-recent-deliverables/blob/main/INSTALL.md)。若 npm 注册表尚未同步最新版，请优先使用 GitHub Releases 包；升级 DSH 插件后需**完全退出并重新打开 DSH**。
 
 ## 数据与计数范围
 
@@ -237,10 +259,13 @@ IM 助理（`@michengai/dsh-im-connect`）在 1.0.12 里撤掉了主动投递的
 
 ## 开发与验证
 
-Node.js **18.17.0+**。DSH 根目录运行时依赖 `trash` 无需构建；多平台适配层使用 `esbuild` 打包为单文件网页 / 扩展产物。
+DSH 运行时要求 Node.js **18.17.0+**。完整构建建议使用 Node.js 24、npm 和 Python 3，首次构建 VSIX 需联网获取 VSCE。DSH 根目录运行时依赖 `trash` 无需构建；多平台适配层使用 `esbuild` 打包为单文件网页 / 扩展产物。
 
 ```bash
 npm ci --ignore-scripts
+npm ci --ignore-scripts --prefix adapters/mcp-app
+npm ci --ignore-scripts --prefix adapters/desktop
+npm ci --ignore-scripts --prefix adapters/vscode
 npm run build:all
 npm test
 npm run test:all
@@ -259,11 +284,13 @@ npm pack --dry-run
 
 **Recent Deliverables** keeps files produced by AI coding agents and research workflows within reach — now refactored around a shared core (`packages/core`), shared React / Apple Liquid Glass UI (`packages/ui`), and native adapters for **Antigravity**, **Claude (Desktop / Cowork / Code)**, **Qoder**, **VS Code / Cursor / Antigravity IDE / Trae**, **Standalone Desktop Companion**, and **DeepSeek Harness (DSH)**.
 
-Version **1.10.0** delivers a major workbench, rich-preview, performance, and security overhaul: unified zero-dependency **Markdown / sortable CSV & TSV / collapsible JSON / audio & video Range playback / zoomable image** previews across all hosts, **Pinning**, **per-file Tags & Notes** (`meta.json`), **Sorting / Grouping / List-Compact-Grid views**, a draggable **Split Workbench divider**, a **`⌘K` Command Palette**, **tokenized search** (`ext:`, `is:present`, `is:pinned`, `in:`, `tag:`, `>1mb`) with `<mark>` highlighting, full list keyboard navigation and context menu, a **Workspace Tools modal** (two-phase SHA-256 **Duplicates Finder**, **History / Undo Rename**, and **Health Diagnostics**), major **Liquid Glass 60fps fixes** (`useGlassCanvas`, WebGL context recovery, LRU snapshot cache, lightweight row checkboxes), and cross-platform security/correctness hardening (HTTP `Range`/`HEAD`/`ETag`/hardened CSP with zero-leak `FileHandle` handling, VS Code `openInHost` validation, Claude plugin `activity.json` path alignment, URL token stripping, case-only renames, and full a11y focus traps). Version **1.9.1** ships the DSH macOS window-drag exclusion fix (`data-window-drag-exclude` / `-webkit-app-region:no-drag`) along with stability fixes across shared UI, core, DSH, and Desktop Companion (fixing `filterMode` switching back to Categories, hoisting `OrganizerEditorModal` so background polls never wipe edits, end-to-end `?force=1` refresh, pausing clock/weather timers when collapsed, pruning deleted/renamed chat attachments, eliminating React `key` warnings in `client.js`, custom category matching for extensionless/dotfiles, leading-slash IM routes, and Desktop cookie/stream error handling). Version **1.9.0** brings the same Liquid Glass UI to the **DeepSeek Harness floating panel** (live WebGL2 refraction over the DSH window, Follow-Host / Light / Dark themes, Liquid / Frosted material, server-side preference storage with automatic migration, IM Assistant forwarding intact). Version **1.8.0** redesigned the interface with a real **WebGL2 refraction & damped-spring physics engine** (adapted from `liquidglass.onemorethink.dev`, MIT): segmented lens controls, spring-animated switches & checkboxes, a pill search bar with a budding droplet clear control, translucent Light / Dark themes plus a Frosted Glass mode, and responsive layouts that switch seamlessly from compact side-pane sheets (`< 780px`) to a **Global Split Workbench (`>= 780px`)** with inline sandboxed HTML/SVG/PDF/Markdown previews. For **Antigravity**, session-scoped `brain/<uuid>` folders collapse into a single `Antigravity Artifacts` root, internal `scratch` / `tempmediaStorage` noise is filtered out, `hooks.json` covers `apply_edits`, `create_pdf`, exports, image generation, and `Stop`, `activity.json` changes trigger immediate cache invalidation, and agents can register highlighted outputs with `present_deliverable`, attach multiple deliverables to the next chat turn, or trigger AI `Summarize` / `Review` / `New chat` actions.
+**Version 1.11.0** adds saved searches and filtering inside CSV and TSV previews. Try `"final report" ext:pdf -draft` or `in:"Lab Notes" after:2026-12-01 before:2027-01-01`. Dates use the local modification time, with an inclusive start and exclusive end. Multiple `ext:` terms match any listed extension.
 
-Earlier capabilities remain intact across platforms: automatic file categories with custom extension/filename rules, automatically discovered and manually editable collection folders stored atomically in `organizer.json`, full UI preference persistence in `ui-prefs.json`, drag-to-select batch OS trash (`trash`) with heart bubbles, exclusive collision-safe inline rename tracked in `renames.json`, eight-handle floating resize, offline local timezone clock, optional approximate-IP Open-Meteo weather (non-commercial free API terms apply), first-100 batched row rendering, and bilingual Chinese/English localization.
+Select the bookmark beside the search field to save up to 12 queries. Reuse them from that menu or with `Ctrl+K` / `⌘K`. Only explicitly saved queries persist. The row filter searches the loaded table preview, up to 500 data rows and 100 columns. Sorting and highlighting leave the file unchanged.
 
-Supports Windows, macOS, and Linux (Node.js **18.17.0+**). Multi-platform unit and integration suites (`npm test`, `npm run test:all`) run across all three OSes in CI, and the `1.8.0` WebGL2 Liquid Glass UI and Desktop/Antigravity bundles have been verified live in Chromium on Windows. Install prebuilt `.tgz`, `.vsix`, and `.mcpb` bundles from [GitHub Releases](https://github.com/FelixJiashengFu/dsh-recent-deliverables/releases/latest) alongside [INSTALL.md](./INSTALL.md) and [docs/MULTI_PLATFORM.md](./docs/MULTI_PLATFORM.md).
+Install or update with `dsh plugin --profile desktop add dsh-recent-deliverables@latest --ignore-scripts`. Restart DSH after updating. The old scoped name `@jiashengfu/dsh-recent-deliverables` is deprecated. See [installation and migration](https://github.com/FelixJiashengFu/dsh-recent-deliverables/blob/main/INSTALL.md) and [other hosts](https://github.com/FelixJiashengFu/dsh-recent-deliverables/blob/main/docs/MULTI_PLATFORM.md).
+
+Use [GitHub Releases](https://github.com/FelixJiashengFu/dsh-recent-deliverables/releases/latest) for prebuilt `.tgz`, `.vsix` and `.mcpb` bundles. The DSH package requires Node.js 18.17.0 or later. CI runs the root tests on Windows, macOS and Linux. See the [changelog](https://github.com/FelixJiashengFu/dsh-recent-deliverables/blob/main/CHANGELOG.md) for earlier preview, pinning, tagging, file management and host integration changes.
 
 ## License
 

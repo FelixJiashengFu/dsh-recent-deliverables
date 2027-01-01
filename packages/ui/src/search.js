@@ -12,95 +12,127 @@ function parseSizeExpr(raw) {
   return { op: m[1], bytes: value * unit }
 }
 
-/**
- * Parse search text into structured tokens (`ext:`, `is:`, `in:`, `tag:`, `>1mb`)
- * plus free-text AND terms for highlighting and matching.
- */
-export function parseSearchQuery(raw) {
-  const str = String(raw || '').trim()
-  if (!str) return { empty: true, terms: [], exts: [], isFlags: [], folders: [], tags: [], sizeChecks: [] }
-  const parts = str.split(/\s+/).filter(Boolean)
-  const terms = []
-  const exts = []
-  const isFlags = []
-  const folders = []
-  const tags = []
-  const sizeChecks = []
-
-  for (const part of parts) {
-    const lower = part.toLowerCase()
-    if (lower.startsWith('ext:') && lower.length > 4) {
-      exts.push(lower.slice(4).replace(/^\.+/, ''))
-    } else if (lower.startsWith('is:') && lower.length > 3) {
-      isFlags.push(lower.slice(3))
-    } else if (lower.startsWith('in:') && lower.length > 3) {
-      folders.push(lower.slice(3))
-    } else if (lower.startsWith('tag:') && lower.length > 4) {
-      tags.push(lower.slice(4))
+// Keep backslashes literal, including the last one in a quoted Windows folder.
+// An unfinished quote groups the rest of the input while the user is typing.
+function* searchTokens(text) {
+  let token = ''
+  let quoted = false
+  for (const char of text.replace(/[“”]/g, '"')) {
+    if (char === '"') quoted = !quoted
+    if (!quoted && /\s/.test(char)) {
+      if (token) yield token
+      token = ''
     } else {
-      const size = parseSizeExpr(lower)
-      if (size) sizeChecks.push(size)
-      else terms.push(part)
+      token += char
     }
   }
-  return {
-    empty: false,
-    terms,
-    exts,
-    isFlags,
-    folders,
-    tags,
-    sizeChecks,
+  if (token) yield token
+}
+
+function parseDateExpr(raw) {
+  const match = /^(after|before):(\d{4})-(\d{2})-(\d{2})$/.exec(raw)
+  if (!match) return null
+  // Date-only ISO strings default to UTC. Use local midnight and reject
+  // invalid dates which Date would silently roll over into the next month.
+  const date = new Date(raw.slice(-10) + 'T00:00:00')
+  if (date.getFullYear() !== +match[2] || date.getMonth() + 1 !== +match[3] || date.getDate() !== +match[4]) return null
+  return { op: match[1], time: date.getTime() }
+}
+
+function emptyFilters() {
+  return { terms: [], exts: [], isFlags: [], folders: [], tags: [], sizeChecks: [], dateChecks: [] }
+}
+
+const FLAGS = new Set(['present', 'delivered', 'pinned', 'pin', 'star', 'preview', 'previewable'])
+
+/** Only positive free text goes in terms, which is also used for highlighting. */
+export function parseSearchQuery(raw) {
+  const parsed = { empty: true, ...emptyFilters(), excluded: null }
+  for (const token of searchTokens(String(raw || ''))) {
+    const negative = token.startsWith('-') && token.length > 1
+    const body = negative ? token.slice(1) : token
+    const part = body.replace(/"/g, '').trim()
+    if (!part) continue
+    parsed.empty = false
+    if (negative && !parsed.excluded) parsed.excluded = emptyFilters()
+    const group = negative ? parsed.excluded : parsed
+    const lower = part.toLowerCase()
+    if (body.startsWith('"')) {
+      group.terms.push(part)
+    } else if (lower.startsWith('ext:') && lower.length > 4) {
+      group.exts.push(lower.slice(4).replace(/^\.+/, ''))
+    } else if (lower.startsWith('is:') && FLAGS.has(lower.slice(3))) {
+      group.isFlags.push(lower.slice(3))
+    } else if (lower.startsWith('in:') && lower.length > 3) {
+      group.folders.push(lower.slice(3).replace(/\\/g, '/'))
+    } else if (lower.startsWith('tag:') && lower.length > 4) {
+      group.tags.push(lower.slice(4))
+    } else {
+      const date = parseDateExpr(lower)
+      const size = parseSizeExpr(lower)
+      if (date) group.dateChecks.push(date)
+      else if (size) group.sizeChecks.push(size)
+      else group.terms.push(part)
+    }
   }
+  return parsed
+}
+
+function hasFlag(item, flag, pinnedSet) {
+  if (flag === 'present' || flag === 'delivered') return item.origin === 'present'
+  if (flag === 'pinned' || flag === 'pin' || flag === 'star') return Boolean(pinnedSet?.has(item.path))
+  return Boolean(item.previewable)
+}
+
+function matchesSize(bytes, check) {
+  if (check.op === '>') return bytes > check.bytes
+  if (check.op === '>=') return bytes >= check.bytes
+  if (check.op === '<') return bytes < check.bytes
+  return bytes <= check.bytes
+}
+
+// Require each positive condition and reject each excluded one. Repeated
+// extensions form one OR group, so -ext:pdf -ext:txt excludes both formats.
+function matchesFilters(item, filters, pinnedSet, expected) {
+  if (filters.exts.length && filters.exts.includes(String(item.ext || '').toLowerCase()) !== expected) return false
+  for (const flag of filters.isFlags) {
+    if (hasFlag(item, flag, pinnedSet) !== expected) return false
+  }
+  for (const check of filters.dateChecks) {
+    const matches = Number.isFinite(item.mtime) && (check.op === 'after' ? item.mtime >= check.time : item.mtime < check.time)
+    if (matches !== expected) return false
+  }
+  for (const check of filters.sizeChecks) {
+    if (matchesSize(Number(item.bytes) || 0, check) !== expected) return false
+  }
+  if (filters.folders.length) {
+    const path = String(item.path || '').toLowerCase().replace(/\\/g, '/')
+    const label = String(item.rootLabel || '').toLowerCase().replace(/\\/g, '/')
+    for (const folder of filters.folders) {
+      if ((path.includes(folder) || label.includes(folder)) !== expected) return false
+    }
+  }
+  const tags = Array.isArray(item.tags) ? item.tags : []
+  for (const tag of filters.tags) {
+    if (tags.some((t) => String(t).toLowerCase().includes(tag)) !== expected) return false
+  }
+  if (filters.terms.length) {
+    // A phrase must occur in a single field, never across two adjacent tags.
+    const fields = [item.name, item.description, item.sessionTitle, item.rootLabel, item.note, ...tags]
+      .filter(Boolean)
+      .map((value) => String(value).toLowerCase())
+    for (const term of filters.terms) {
+      const lower = term.toLowerCase()
+      if (fields.some((field) => field.includes(lower)) !== expected) return false
+    }
+  }
+  return true
 }
 
 export function matchesSearchQuery(item, parsed, pinnedSet) {
   if (!parsed || parsed.empty) return true
-  if (parsed.exts.length > 0) {
-    const ext = String(item.ext || '').toLowerCase()
-    if (!parsed.exts.includes(ext)) return false
-  }
-  for (const flag of parsed.isFlags) {
-    if (flag === 'present' || flag === 'delivered') {
-      if (item.origin !== 'present') return false
-    } else if (flag === 'pinned' || flag === 'pin' || flag === 'star') {
-      if (!pinnedSet?.has(item.path)) return false
-    } else if (flag === 'preview' || flag === 'previewable') {
-      if (!item.previewable) return false
-    }
-  }
-  for (const folder of parsed.folders) {
-    const hay = `${item.rootLabel || ''} ${item.path || ''}`.toLowerCase()
-    if (!hay.includes(folder)) return false
-  }
-  for (const tag of parsed.tags) {
-    const itemTags = Array.isArray(item.tags) ? item.tags.map((t) => String(t).toLowerCase()) : []
-    if (!itemTags.some((t) => t.includes(tag))) return false
-  }
-  for (const check of parsed.sizeChecks) {
-    const b = Number(item.bytes) || 0
-    if (check.op === '>' && !(b > check.bytes)) return false
-    if (check.op === '>=' && !(b >= check.bytes)) return false
-    if (check.op === '<' && !(b < check.bytes)) return false
-    if (check.op === '<=' && !(b <= check.bytes)) return false
-  }
-  if (parsed.terms.length > 0) {
-    const haystack = [
-      item.name,
-      item.description,
-      item.sessionTitle,
-      item.rootLabel,
-      item.note,
-      Array.isArray(item.tags) ? item.tags.join(' ') : '',
-    ]
-      .filter(Boolean)
-      .join(' ')
-      .toLowerCase()
-    for (const term of parsed.terms) {
-      if (!haystack.includes(term.toLowerCase())) return false
-    }
-  }
-  return true
+  return matchesFilters(item, parsed, pinnedSet, true)
+    && (!parsed.excluded || matchesFilters(item, parsed.excluded, pinnedSet, false))
 }
 
 export function sortDeliverables(items, sortBy = 'newest', pinnedSet = null) {

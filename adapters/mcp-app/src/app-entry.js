@@ -357,6 +357,6 @@ function McpAppRoot({ app }) {
   })
 }
 
-const app = new App({ name: 'Recent Deliverables', version: '1.10.0' }, {})
+const app = new App({ name: 'Recent Deliverables', version: '1.11.0' }, {})
 const rootEl = document.getElementById('root')
 createRoot(rootEl).render(React.createElement(McpAppRoot, { app }))

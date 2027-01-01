@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.11.0 — 2026-12-31
+
+- Save up to 12 queries from the bookmark menu and apply them from the menu or command palette. Saved searches persist in host preferences. The panel waits for existing preferences before enabling edits.
+- Search for quoted phrases and paths, exclude terms or filters with `-`, and filter by local modification dates with inclusive `after:` and exclusive `before:`. Highlights stay inline and search changes reset the list position.
+- Filter CSV and TSV previews across visible columns with match counts, highlighting and sortable results. Preview limits are 500 data rows and 100 columns. A UTF-8 BOM and a final newline at the row limit are handled correctly.
+- Avoid unintended browser downloads when opening a table. Distinguish a partial text preview from table row and column limits.
+- Build all adapters without installing into the live Antigravity directory. Run `node adapters/antigravity-plugin/scripts/sync.mjs` separately to install. Package VSIX files without shell interpolation of Windows paths.
+- Check version consistency in manifests and lockfiles. Exercise preferences through DSH, Desktop, MCP and VS Code. Report individual symlink skips on restricted Windows systems without masking other failures.
+
 ## 1.10.0 — 2026-12-21
 
 Major workbench, rich-preview, performance, security, and cross-platform parity upgrade:

@@ -1,6 +1,7 @@
 import { copyFile, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { normalizeSavedSearches } from './saved-searches.js'
 
 const DEFAULT_PREFS = Object.freeze({
   collapsed: false,
@@ -23,6 +24,7 @@ const DEFAULT_PREFS = Object.freeze({
   splitRatio: 0.38,
   pinnedPaths: [],
   recentPaths: [],
+  savedSearches: [],
   avatar: { kind: 'default', value: '' },
 })
 
@@ -148,6 +150,7 @@ export function normalizeUiPrefs(raw, defaults = {}) {
     splitRatio,
     pinnedPaths,
     recentPaths,
+    savedSearches: normalizeSavedSearches(Array.isArray(src.savedSearches) ? src.savedSearches : base.savedSearches),
     avatar,
   }
 }
